@@ -209,6 +209,10 @@ export default class IndexedDBAdapter {
     return this.#put('topic', record);
   }
 
+  mergeTopic(record, existingOnly = false) {
+    return this.#merge('topic', record.name, record, existingOnly);
+  }
+
   removeTopic(name) {
     return this.#exec(['topic', 'subscription', 'message', 'dellog'], 'readwrite', trx => {
       trx.objectStore('topic').delete(this.#keyRange.only(name));
@@ -244,6 +248,10 @@ export default class IndexedDBAdapter {
 
   putSubscription(record) {
     return this.#put('subscription', record);
+  }
+
+  mergeSubscription(record) {
+    return this.#merge('subscription', [record.topic, record.uid], record);
   }
 
   removeSubscription(topic, uid) {
@@ -409,6 +417,33 @@ export default class IndexedDBAdapter {
         records = event.target.result;
       };
     }).then(_ => records);
+  }
+
+  // Keep the read and write in one transaction so other tabs cannot interleave them.
+  #merge(source, key, patch, existingOnly) {
+    return this.#exec([source], 'readwrite', trx => {
+      const store = trx.objectStore(source);
+      store.get(key).onsuccess = event => {
+        const current = event.target.result;
+        if (!current) {
+          if (!existingOnly) {
+            store.put(patch);
+          }
+          return;
+        }
+        const merged = {
+          ...current,
+          ...patch
+        };
+        // A tab saving a full snapshot may still have older sequence counters.
+        for (const field of ['seq', 'read', 'recv', 'clear']) {
+          if (current[field] > merged[field]) {
+            merged[field] = current[field];
+          }
+        }
+        store.put(merged);
+      };
+    });
   }
 
   #put(source, record) {

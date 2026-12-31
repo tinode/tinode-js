@@ -65,6 +65,121 @@ describe('IndexedDB account isolation', () => {
     }]);
   }
 
+  test('same-account tabs preserve a concurrent read update and deletion marker', async () => {
+    const a = tab();
+    const b = tab();
+    await Promise.all([login(a, 'usrA'), login(b, 'usrA')]);
+    const name = 'grpTest';
+    await a._db.updTopic({
+      name,
+      read: 1
+    });
+    await Promise.all([
+      a._db.updTopic({
+        name,
+        read: 7
+      }),
+      b._db.markTopicAsDeleted(name, true)
+    ]);
+    expect(await a._db.mapTopics()).toEqual([{
+      name,
+      read: 7,
+      _deleted: true
+    }]);
+    await a._db.markTopicAsDeleted('missing', true);
+    expect(await b._db.mapTopics()).toHaveLength(1);
+  });
+
+  test('same-account tabs merge independent topic and subscription changes', async () => {
+    const a = tab();
+    const b = tab();
+    await Promise.all([login(a, 'usrA'), login(b, 'usrA')]);
+    const name = 'grpTest';
+    await Promise.all([
+      a._db.updTopic({
+        name,
+        public: {
+          fn: 'Group'
+        }
+      }),
+      b._db.updTopic({
+        name,
+        private: {
+          comment: 'Personal'
+        }
+      })
+    ]);
+    await Promise.all([
+      a._db.updSubscription(name, 'usrB', {
+        read: 7
+      }),
+      b._db.updSubscription(name, 'usrB', {
+        mode: 'JRWP'
+      })
+    ]);
+    expect(await a._db.mapSubscriptions(name)).toMatchObject([{
+      read: 7,
+      mode: 'JRWP'
+    }]);
+    expect(await b._db.mapTopics()).toEqual([{
+      name,
+      public: {
+        fn: 'Group'
+      },
+      private: {
+        comment: 'Personal'
+      }
+    }]);
+  });
+
+  test('a stale tab cannot roll back newer counters when saving metadata', async () => {
+    const a = tab();
+    const b = tab();
+    await Promise.all([login(a, 'usrA'), login(b, 'usrA')]);
+    const name = 'grpTest';
+    const recent = {
+      read: 7,
+      recv: 8,
+      seq: 9,
+      clear: 4
+    };
+    const stale = {
+      read: 1,
+      recv: 2,
+      seq: 3,
+      clear: 0
+    };
+    await a._db.updTopic({
+      name,
+      ...recent
+    });
+    await b._db.updTopic({
+      name,
+      ...stale,
+      public: {
+        fn: 'Renamed'
+      }
+    });
+    await a._db.updSubscription(name, 'usrB', recent);
+    await b._db.updSubscription(name, 'usrB', {
+      ...stale,
+      mode: 'JR'
+    });
+    expect(await a._db.mapTopics()).toEqual([{
+      name,
+      ...recent,
+      public: {
+        fn: 'Renamed'
+      }
+    }]);
+    expect(await a._db.mapSubscriptions(name)).toMatchObject([{
+      read: 7,
+      recv: 8,
+      clear: 4,
+      mode: 'JR'
+    }]);
+  });
+
   test('simultaneous users keep independent records, including after reload and logout', async () => {
     const a = tab();
     const b = tab({

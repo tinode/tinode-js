@@ -103,8 +103,12 @@ export default class DB {
    * @returns {Promise} promise resolved/rejected on operation completion.
    */
   updTopic(topic) {
-    return this.#run('updTopic', undefined, adapter =>
-      adapter.getTopic(topic.name).then(src => adapter.putTopic(DB.#serializeTopic(src, topic))));
+    return this.#run('updTopic', undefined, adapter => {
+      if (adapter.mergeTopic) {
+        return adapter.mergeTopic(DB.#serializeTopic(null, topic));
+      }
+      return adapter.getTopic(topic.name).then(src => adapter.putTopic(DB.#serializeTopic(src, topic)));
+    });
   }
 
   /**
@@ -115,13 +119,20 @@ export default class DB {
    * @return {Promise} promise resolved/rejected on operation completion.
    */
   markTopicAsDeleted(name, deleted) {
-    return this.#run('markTopicAsDeleted', undefined, adapter =>
-      adapter.getTopic(name).then(topic => {
+    return this.#run('markTopicAsDeleted', undefined, adapter => {
+      if (adapter.mergeTopic) {
+        return adapter.mergeTopic({
+          name,
+          _deleted: deleted
+        }, /* existingOnly= */ true);
+      }
+      return adapter.getTopic(name).then(topic => {
         if (topic && topic._deleted != deleted) {
           topic._deleted = deleted;
           return adapter.putTopic(topic);
         }
-      }));
+      });
+    });
   }
 
   /**
@@ -220,9 +231,13 @@ export default class DB {
    * @return {Promise} promise resolved/rejected on operation completion.
    */
   updSubscription(topicName, uid, sub) {
-    return this.#run('updSubscription', undefined, adapter =>
-      adapter.getSubscription(topicName, uid).then(src =>
-        adapter.putSubscription(DB.#serializeSubscription(src, topicName, uid, sub))));
+    return this.#run('updSubscription', undefined, adapter => {
+      if (adapter.mergeSubscription) {
+        return adapter.mergeSubscription(DB.#serializeSubscription(null, topicName, uid, sub));
+      }
+      return adapter.getSubscription(topicName, uid).then(src =>
+        adapter.putSubscription(DB.#serializeSubscription(src, topicName, uid, sub)));
+    });
   }
 
   /**

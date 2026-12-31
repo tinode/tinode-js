@@ -173,6 +173,15 @@ export const MAX_SEQ = Number.MAX_SAFE_INTEGER;
  */
 
 /**
+ * Optional. Atomically merge a partial topic record with the stored topic.
+ * @function
+ * @name Tinode.StorageAdapter#mergeTopic
+ * @param {Tinode.TopicRecord} record - fields to merge, including name.
+ * @param {boolean=} existingOnly - skip the update if the topic is missing.
+ * @returns {Promise} resolved when the update completes.
+ */
+
+/**
  * Delete a topic with its subscriptions, messages and delete log.
  * @function
  * @name Tinode.StorageAdapter#removeTopic
@@ -234,6 +243,14 @@ export const MAX_SEQ = Number.MAX_SAFE_INTEGER;
  * @name Tinode.StorageAdapter#putSubscription
  * @param {Tinode.SubscriptionRecord} record - subscription to save.
  * @returns {Promise} resolved when the subscription is saved.
+ */
+
+/**
+ * Optional. Atomically merge a partial subscription with the stored subscription.
+ * @function
+ * @name Tinode.StorageAdapter#mergeSubscription
+ * @param {Tinode.SubscriptionRecord} record - fields to merge, including topic and uid.
+ * @returns {Promise} resolved when the update completes.
  */
 
 /**
