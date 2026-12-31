@@ -2119,7 +2119,7 @@ export default class Topic {
   }
 
   // Load most recent messages from persistent cache.
-  _loadMessages(db, query) {
+  _loadMessages(db, query, preserveLive = false) {
     query = query || {};
     query.limit = query.limit || Const.DEFAULT_MESSAGES_PAGE;
 
@@ -2127,7 +2127,25 @@ export default class Topic {
     let count = 0;
     return db.readMessages(this.name, query)
       .then(msgs => {
+        const writes = [];
+        if (preserveLive) {
+          // Stored messages arrive newest first. Move unsaved drafts above
+          // the saved range in place so pending sends keep their references.
+          const highest = msgs[0]?.seq || 0;
+          this._messages.forEach(msg => {
+            if (msg.seq >= Const.LOCAL_SEQID) {
+              if (highest >= Const.LOCAL_SEQID) {
+                msg.seq += highest + 1 - Const.LOCAL_SEQID;
+                this._queuedSeqId = Math.max(this._queuedSeqId, msg.seq + 1);
+              }
+              writes.push(db.addMessage(msg));
+            }
+          });
+        }
         msgs.forEach(data => {
+          if (preserveLive && this.findMessage(data.seq)) {
+            return;
+          }
           // Reserve restored draft IDs without moving the counter back on older pages.
           if (data.seq >= this._queuedSeqId) {
             this._queuedSeqId = data.seq + 1;
@@ -2142,6 +2160,7 @@ export default class Topic {
           this._maybeUpdateMessageVersionsCache(data);
         });
         count = msgs.length;
+        return Promise.all(writes);
       })
       .then(_ => db.readDelLog(this.name, query))
       .then(dellog => {

@@ -367,6 +367,7 @@ export class Tinode {
   _db = null;
   #indexedDB = null;
   #cacheOwner = null;
+  #cacheLoading = null;
   #topicGeneration = 0;
 
   #session = null;
@@ -477,15 +478,29 @@ export class Tinode {
     });
   }
 
-  async #loadCache(db) {
+  async #loadCache(db, preserveLive = false) {
     await db.initDatabase();
     const topics = await db.mapTopics();
     if (db !== this._db || this.#disposed) {
       return;
     }
     const pending = [];
+    if (preserveLive) {
+      // Include topics with drafts composed before storage was enabled, even
+      // when this is the account's first persistent session.
+      const saved = new Set(topics.map(data => data.name));
+      this.#cacheMap('topic', topic => {
+        if (!saved.has(topic.name) && topic._queuedSeqId > Const.LOCAL_SEQID) {
+          pending.push(topic._loadMessages(db, null, true));
+        }
+      });
+    }
     for (const data of topics) {
       const topic = this.getTopic(data.name);
+      if (preserveLive && (!topic._new || topic.updated || topic.public || topic.private || topic.messageCount())) {
+        pending.push(topic._loadMessages(db, null, true));
+        continue;
+      }
       db.deserializeTopic(topic, data);
       delete topic._new;
       pending.push(db.maxDelId(topic.name).then(clear => {
@@ -499,7 +514,7 @@ export class Tinode {
       }));
     }
     pending.push(db.mapUsers(data => {
-      if (db === this._db) {
+      if (db === this._db && !(preserveLive && this.#cacheGet('user', data.uid))) {
         this.#cachePut('user', data.uid, mergeObj({}, data.public));
       }
     }));
@@ -521,9 +536,20 @@ export class Tinode {
       uid
     };
     this._db = new DBCache(this.logger, this.logger, this.#indexedDB.forAccount(server, uid));
+    this.#cacheLoading = null;
     if (this._persist) {
-      await this.#loadCache(this._db);
+      await this.#restoreAccount();
     }
+  }
+
+  #restoreAccount(preserveLive = false) {
+    const db = this._db;
+    this.#cacheLoading = this.#loadCache(db, preserveLive).finally(() => {
+      if (db === this._db) {
+        this.#cacheLoading = null;
+      }
+    });
+    return this.#cacheLoading;
   }
 
   // Private methods.
@@ -1393,13 +1419,20 @@ export class Tinode {
   }
 
   /**
-   * Initialize the local cache in storage.
+   * Initialize the local cache in storage. After login, wait for the returned
+   * promise before publishing drafts so saved IDs have been restored.
    *
    * @return {Promise} Promise resolved/rejected when the operation is completed.
    */
   initStorage() {
     this._persist = true;
+    if (this.#cacheLoading) {
+      return this.#cacheLoading;
+    }
     if (!this._db.isReady()) {
+      if (this.#cacheOwner) {
+        return this.#restoreAccount( /* preserveLive= */ true);
+      }
       return this._db.initDatabase();
     }
     return Promise.resolve();

@@ -96,6 +96,75 @@ describe('IndexedDB account isolation', () => {
     next.dispose();
   });
 
+  test('enabling persistence after login restores drafts before allocating new IDs', async () => {
+    const name = 'grpTest';
+    const pending = new Promise(() => {});
+    const saved = tab();
+    await login(saved, 'usrA');
+    const original = saved.getTopic(name);
+    await saved._db.updTopic(original);
+    const first = original.createMessage('saved');
+    original.publishDraft(first, pending);
+    await saved._db.readMessages(name);
+    saved.dispose();
+
+    const client = tab({
+      persist: false
+    });
+    await login(client, 'usrA');
+    const topic = client.getTopic(name);
+    await Promise.all([client.initStorage(), client.initStorage()]);
+    expect(topic.findMessage(first.seq)).toMatchObject({
+      content: 'saved'
+    });
+    const next = topic.createMessage('new');
+    topic.publishDraft(next, pending);
+    expect(next.seq).toBe(first.seq + 1);
+    expect((await client._db.readMessages(name)).map(msg => msg.content)).toEqual(['new', 'saved']);
+    client.dispose();
+  });
+
+  test('enabling storage preserves live drafts and metadata when a saved draft has the same ID', async () => {
+    const name = 'grpTest';
+    const pending = new Promise(() => {});
+    const saved = tab();
+    await login(saved, 'usrA');
+    const original = saved.getTopic(name);
+    const first = original.createMessage('saved');
+    original.publishDraft(first, pending);
+    await saved._db.readMessages(name);
+    saved.dispose();
+
+    const client = tab({
+      persist: false
+    });
+    await login(client, 'usrA');
+    const topic = client.getTopic(name);
+    topic._processMetaDesc({
+      public: {
+        fn: 'Live'
+      }
+    });
+    const live = topic.createMessage('live');
+    topic.publishDraft(live, pending);
+    const other = client.getTopic('grpOther');
+    other.publishDraft(other.createMessage('other'), pending);
+    expect(live.seq).toBe(first.seq);
+    await client.initStorage();
+    expect(topic.public.fn).toBe('Live');
+    expect(topic.findMessage(first.seq)).toMatchObject({
+      content: 'saved'
+    });
+    expect(topic.findMessage(live.seq)).toBe(live);
+    expect(await client._db.readMessages('grpOther')).toMatchObject([{
+      content: 'other'
+    }]);
+    const next = topic.createMessage('new');
+    topic.publishDraft(next, pending);
+    expect((await client._db.readMessages(name)).map(msg => msg.content)).toEqual(['new', 'live', 'saved']);
+    client.dispose();
+  });
+
   async function seed(client, label) {
     await client._db.updTopic({
       name: 'grpTest',

@@ -8,6 +8,9 @@
 import {
   MAX_SEQ
 } from './storage-adapter.js';
+import {
+  LOCAL_SEQID
+} from './config.js';
 
 const DB_VERSION = 3;
 const DB_NAME = 'tinode-web';
@@ -259,6 +262,21 @@ export default class IndexedDBAdapter {
   }
 
   putMessage(record) {
+    if (record.seq >= LOCAL_SEQID) {
+      // Cache restoration enumerates topics. A draft can precede the first
+      // description, so make its topic discoverable in the same transaction.
+      return this.#exec(['topic', 'message'], 'readwrite', trx => {
+        const topics = trx.objectStore('topic');
+        topics.getKey(record.topic).onsuccess = event => {
+          if (event.target.result === undefined) {
+            topics.add({
+              name: record.topic
+            });
+          }
+        };
+        trx.objectStore('message').put(record);
+      });
+    }
     return this.#put('message', record);
   }
 

@@ -3042,6 +3042,8 @@ __webpack_require__.r(__webpack_exports__);
 /* harmony export */   "default": function() { return /* binding */ IndexedDBAdapter; }
 /* harmony export */ });
 /* harmony import */ var _storage_adapter_js__WEBPACK_IMPORTED_MODULE_0__ = __webpack_require__(/*! ./storage-adapter.js */ "./src/storage-adapter.js");
+/* harmony import */ var _config_js__WEBPACK_IMPORTED_MODULE_1__ = __webpack_require__(/*! ./config.js */ "./src/config.js");
+
 
 
 
@@ -3244,6 +3246,19 @@ class IndexedDBAdapter {
     return this.#delete('subscription', [topic, uid]);
   }
   putMessage(record) {
+    if (record.seq >= _config_js__WEBPACK_IMPORTED_MODULE_1__.LOCAL_SEQID) {
+      return this.#exec(['topic', 'message'], 'readwrite', trx => {
+        const topics = trx.objectStore('topic');
+        topics.getKey(record.topic).onsuccess = event => {
+          if (event.target.result === undefined) {
+            topics.add({
+              name: record.topic
+            });
+          }
+        };
+        trx.objectStore('message').put(record);
+      });
+    }
     return this.#put('message', record);
   }
   updateMessageStatus(topic, seq, status) {
@@ -6330,12 +6345,28 @@ class Topic {
   _getQueuedSeqId() {
     return this._queuedSeqId++;
   }
-  _loadMessages(db, query) {
+  _loadMessages(db, query, preserveLive = false) {
     query = query || {};
     query.limit = query.limit || _config_js__WEBPACK_IMPORTED_MODULE_3__.DEFAULT_MESSAGES_PAGE;
     let count = 0;
     return db.readMessages(this.name, query).then(msgs => {
+      const writes = [];
+      if (preserveLive) {
+        const highest = msgs[0]?.seq || 0;
+        this._messages.forEach(msg => {
+          if (msg.seq >= _config_js__WEBPACK_IMPORTED_MODULE_3__.LOCAL_SEQID) {
+            if (highest >= _config_js__WEBPACK_IMPORTED_MODULE_3__.LOCAL_SEQID) {
+              msg.seq += highest + 1 - _config_js__WEBPACK_IMPORTED_MODULE_3__.LOCAL_SEQID;
+              this._queuedSeqId = Math.max(this._queuedSeqId, msg.seq + 1);
+            }
+            writes.push(db.addMessage(msg));
+          }
+        });
+      }
       msgs.forEach(data => {
+        if (preserveLive && this.findMessage(data.seq)) {
+          return;
+        }
         if (data.seq >= this._queuedSeqId) {
           this._queuedSeqId = data.seq + 1;
         }
@@ -6349,6 +6380,7 @@ class Topic {
         this._maybeUpdateMessageVersionsCache(data);
       });
       count = msgs.length;
+      return Promise.all(writes);
     }).then(_ => db.readDelLog(this.name, query)).then(dellog => {
       return dellog.forEach(rec => {
         this._messages.put({
@@ -6992,6 +7024,7 @@ class Tinode {
   _db = null;
   #indexedDB = null;
   #cacheOwner = null;
+  #cacheLoading = null;
   #topicGeneration = 0;
   #session = null;
   #netInfoUnsubscribe = null;
@@ -7061,15 +7094,27 @@ class Tinode {
       onComplete?.(err);
     });
   }
-  async #loadCache(db) {
+  async #loadCache(db, preserveLive = false) {
     await db.initDatabase();
     const topics = await db.mapTopics();
     if (db !== this._db || this.#disposed) {
       return;
     }
     const pending = [];
+    if (preserveLive) {
+      const saved = new Set(topics.map(data => data.name));
+      this.#cacheMap('topic', topic => {
+        if (!saved.has(topic.name) && topic._queuedSeqId > _config_js__WEBPACK_IMPORTED_MODULE_2__.LOCAL_SEQID) {
+          pending.push(topic._loadMessages(db, null, true));
+        }
+      });
+    }
     for (const data of topics) {
       const topic = this.getTopic(data.name);
+      if (preserveLive && (!topic._new || topic.updated || topic.public || topic.private || topic.messageCount())) {
+        pending.push(topic._loadMessages(db, null, true));
+        continue;
+      }
       db.deserializeTopic(topic, data);
       delete topic._new;
       pending.push(db.maxDelId(topic.name).then(clear => {
@@ -7083,7 +7128,7 @@ class Tinode {
       }));
     }
     pending.push(db.mapUsers(data => {
-      if (db === this._db) {
+      if (db === this._db && !(preserveLive && this.#cacheGet('user', data.uid))) {
         this.#cachePut('user', data.uid, (0,_utils_js__WEBPACK_IMPORTED_MODULE_16__.mergeObj)({}, data.public));
       }
     }));
@@ -7104,9 +7149,19 @@ class Tinode {
       uid
     };
     this._db = new _db_js__WEBPACK_IMPORTED_MODULE_5__["default"](this.logger, this.logger, this.#indexedDB.forAccount(server, uid));
+    this.#cacheLoading = null;
     if (this._persist) {
-      await this.#loadCache(this._db);
+      await this.#restoreAccount();
     }
+  }
+  #restoreAccount(preserveLive = false) {
+    const db = this._db;
+    this.#cacheLoading = this.#loadCache(db, preserveLive).finally(() => {
+      if (db === this._db) {
+        this.#cacheLoading = null;
+      }
+    });
+    return this.#cacheLoading;
   }
   logger(str, ...args) {
     if (this._loggingEnabled) {
@@ -7699,7 +7754,13 @@ class Tinode {
   }
   initStorage() {
     this._persist = true;
+    if (this.#cacheLoading) {
+      return this.#cacheLoading;
+    }
     if (!this._db.isReady()) {
+      if (this.#cacheOwner) {
+        return this.#restoreAccount(true);
+      }
       return this._db.initDatabase();
     }
     return Promise.resolve();

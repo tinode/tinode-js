@@ -118,6 +118,8 @@ With `persist: true`, the SDK selects an IndexedDB database using the server add
 
 When switching IndexedDB accounts or servers on the same client, obtain fresh topic references with `getTopic()` after login. Operations that access the client through a previous account’s topic throw a `CommError` with code 409. Reconnecting to the same account preserves topic references.
 
+To enable persistence after login, call `await tinode.initStorage()` before publishing more drafts. This restores saved topics and reserves their pending message IDs. Unsent drafts already in memory are preserved and may receive new local IDs.
+
 Use `clearStorage()` to erase the current session's persistent cache on logout, then `dispose()` to release the client. If persistence is off, logging out leaves any previously saved IndexedDB cache for that account intact. Before authentication, `initStorage()` and `clearStorage()` only choose whether to enable persistence. The SDK never imports or deletes the old shared `tinode-web` database automatically because its owner cannot be verified.
 
 Applications manage saved tokens separately. Keep the active account selection in tab-local storage and key any saved credentials by server and account. When supplying a custom storage adapter, use a separate store or prefix for each account.
