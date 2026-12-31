@@ -95,7 +95,9 @@ export default class KeyValueAdapter extends MemoryAdapter {
   constructor(store, options) {
     super();
     this.#store = store;
-    this.#prefix = ((options && options.prefix) || DEFAULT_PREFIX) + '/';
+    // Keep each cache prefix in one path segment, including literal escape sequences.
+    const prefix = (options && options.prefix) || DEFAULT_PREFIX;
+    this.#prefix = prefix.replace(/%/g, '%25').replace(/\//g, '%2F') + '/';
   }
 
   open() {

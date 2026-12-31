@@ -231,6 +231,32 @@ describe('KeyValueAdapter', () => {
     ]);
   });
 
+  test.each(['tinode/user2', 'tinode/msg/grpA', 'tinode/topic'])(
+    'should isolate the default cache from prefix %s', async prefix => {
+      const store = new AsyncStore();
+      await seed(await openOn(store, prefix));
+      const keys = await store.getAllKeys();
+      const adapter = await openOn(store);
+      expect(await adapter.getTopics()).toEqual([]);
+      await seed(adapter);
+      await adapter.removeTopic('grpA');
+      await adapter.destroy();
+
+      expect(await store.getAllKeys()).toEqual(keys);
+      const reopened = await openOn(store, prefix);
+      expect(await reopened.readMessages('grpA', everything)).toHaveLength(3);
+    });
+
+  test('should distinguish literal escapes from slashes in prefixes', async () => {
+    const store = new SyncStore();
+    await seed(await openOn(store, 'tinode/user2'));
+    const other = await openOn(store, 'tinode%2Fuser2');
+    expect(await other.getTopics()).toEqual([]);
+    await other.destroy();
+    const reopened = await openOn(store, 'tinode/user2');
+    expect(await reopened.getTopics()).toHaveLength(1);
+  });
+
   test('should skip records which cannot be read on open', async () => {
     const store = new SyncStore();
     store.setItem('tinode/topic/grpA', '{not json');

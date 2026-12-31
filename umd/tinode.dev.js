@@ -3369,7 +3369,8 @@ class KeyValueAdapter extends _memory_adapter_js__WEBPACK_IMPORTED_MODULE_0__["d
   constructor(store, options) {
     super();
     this.#store = store;
-    this.#prefix = (options && options.prefix || DEFAULT_PREFIX) + '/';
+    const prefix = options && options.prefix || DEFAULT_PREFIX;
+    this.#prefix = prefix.replace(/%/g, '%25').replace(/\//g, '%2F') + '/';
   }
   open() {
     return this.#enqueue(async _ => {
