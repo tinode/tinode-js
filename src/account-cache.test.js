@@ -45,6 +45,31 @@ describe('IndexedDB account isolation', () => {
     return register ? client.createAccountBasic('new', 'password') : client.loginToken('token');
   }
 
+  test('a topic retained across account changes cannot access the new account', async () => {
+    const client = tab();
+    const name = 'grpTest';
+    const pending = new Promise(() => {});
+    await login(client, 'usrA');
+    const old = client.getTopic(name);
+    const first = old.createMessage('A');
+    old.publishDraft(first, pending);
+    await client._db.readMessages(name);
+    client._connection.onDisconnect(new Error('offline'));
+    await login(client, 'usrB');
+    const current = client.getTopic(name);
+    const second = current.createMessage('B');
+    current.publishDraft(second, pending);
+    expect(second.seq).toBe(first.seq);
+    expect(() => old.flushMessage(first.seq)).toThrow(/account changed/i);
+    expect(() => old._cacheDelSelf()).toThrow(/account changed/i);
+    expect(() => old.getMeta({})).toThrow(/account changed/i);
+    expect(client.getTopic(name)).toBe(current);
+    expect(await client._db.readMessages(name)).toMatchObject([{
+      content: 'B'
+    }]);
+    client.dispose();
+  });
+
   test('restoring pending drafts advances the next local ID without overwriting them', async () => {
     const name = 'grpTest';
     const pending = new Promise(() => {});

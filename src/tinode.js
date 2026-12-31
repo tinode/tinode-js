@@ -367,6 +367,7 @@ export class Tinode {
   _db = null;
   #indexedDB = null;
   #cacheOwner = null;
+  #topicGeneration = 0;
 
   #session = null;
   #netInfoUnsubscribe = null;
@@ -510,6 +511,7 @@ export class Tinode {
       return;
     }
     if (this.#cacheOwner) {
+      this.#topicGeneration++;
       this._cache = {};
       this._login = null;
       this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
@@ -627,6 +629,7 @@ export class Tinode {
         this.onMessage(pkt);
       }
 
+      const generation = this.#topicGeneration;
       if (pkt.ctrl) {
         // Handling {ctrl} message
         if (this.onCtrlMessage) {
@@ -638,7 +641,7 @@ export class Tinode {
           this.#execPromise(pkt.ctrl.id, pkt.ctrl.code, pkt.ctrl, pkt.ctrl.text);
         }
         setTimeout(_ => {
-          if (this.#disposed) {
+          if (this.#disposed || generation !== this.#topicGeneration) {
             return;
           }
           if (pkt.ctrl.code == 205 && pkt.ctrl.text == 'evicted') {
@@ -669,7 +672,7 @@ export class Tinode {
         }, 0);
       } else {
         setTimeout(_ => {
-          if (this.#disposed) {
+          if (this.#disposed || generation !== this.#topicGeneration) {
             return;
           }
           if (pkt.meta) {
@@ -939,10 +942,22 @@ export class Tinode {
   // Make limited cache management available to topic.
   // Caching user.public only. Everything else is per-topic.
   #attachCacheToTopic(topic) {
-    topic._tinode = this;
+    // Bind even topics obtained before the first login. Never reactivate an old
+    // reference, including when switching back to the original account.
+    const generation = this.#topicGeneration;
+    topic._isCurrent = () => generation === this.#topicGeneration;
+    const client = () => {
+      if (!topic._isCurrent()) {
+        throw new CommError("Account changed", 409);
+      }
+      return this;
+    };
+    Object.defineProperty(topic, '_tinode', {
+      get: client
+    });
 
     topic._cacheGetUser = (uid) => {
-      const pub = this.#cacheGet('user', uid);
+      const pub = client().#cacheGet('user', uid);
       if (pub) {
         return {
           user: uid,
@@ -952,16 +967,16 @@ export class Tinode {
       return undefined;
     };
     topic._cachePutUser = (uid, user) => {
-      this.#cachePut('user', uid, mergeObj({}, user.public));
+      client().#cachePut('user', uid, mergeObj({}, user.public));
     };
     topic._cacheDelUser = (uid) => {
-      this.#cacheDel('user', uid);
+      client().#cacheDel('user', uid);
     };
     topic._cachePutSelf = _ => {
-      this.#cachePut('topic', topic.name, topic);
+      client().#cachePut('topic', topic.name, topic);
     };
     topic._cacheDelSelf = _ => {
-      this.#cacheDel('topic', topic.name);
+      client().#cacheDel('topic', topic.name);
     };
   }
 

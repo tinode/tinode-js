@@ -488,7 +488,9 @@ export default class Topic {
     clearTimeout(this._delayedLeaveTimer);
     this._delayedLeaveTimer = setTimeout(_ => {
       this._delayedLeaveTimer = null;
-      this.leave(unsub)
+      if (this._isCurrent()) {
+        this.leave(unsub);
+      }
     }, delay);
   }
 
@@ -1734,7 +1736,9 @@ export default class Topic {
       clearTimeout(this._recvNotificationTimer);
       this._recvNotificationTimer = setTimeout(_ => {
         this._recvNotificationTimer = null;
-        this.noteRecv(this._maxSeq);
+        if (this._isCurrent()) {
+          this.noteRecv(this._maxSeq);
+        }
       }, Const.RECV_TIMEOUT);
     }
 
