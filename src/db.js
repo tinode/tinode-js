@@ -66,6 +66,11 @@ export default class DB {
     });
   }
 
+  // Finish queued writes before releasing this client's handle.
+  closeDatabase() {
+    return this.#enqueue(_ => this.#adapter?.close());
+  }
+
   /**
    * Delete persistent cache.
    * @returns {Promise} promise resolved with <code>true</code> when the cache is deleted.

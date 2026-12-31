@@ -862,6 +862,9 @@ class DB {
       throw err;
     });
   }
+  closeDatabase() {
+    return this.#enqueue(_ => this.#adapter?.close());
+  }
   deleteDatabase() {
     if (!this.#adapter) {
       return Promise.resolve(true);
@@ -3024,6 +3027,7 @@ function createStores(db) {
   }
 }
 class IndexedDBAdapter {
+  #name = DB_NAME;
   #factory = null;
   #keyRange = null;
   #db = null;
@@ -3034,6 +3038,14 @@ class IndexedDBAdapter {
     } = resolveProvider(provider);
     this.#factory = factory || null;
     this.#keyRange = keyRange || null;
+  }
+  forAccount(server, uid) {
+    const adapter = new IndexedDBAdapter({
+      factory: this.#factory,
+      keyRange: this.#keyRange
+    });
+    adapter.#name = DB_NAME + ':' + JSON.stringify([server, uid]);
+    return adapter;
   }
   static isSupported(provider) {
     const {
@@ -3050,7 +3062,7 @@ class IndexedDBAdapter {
       return Promise.reject(new Error("IndexedDB is not available"));
     }
     return new Promise((resolve, reject) => {
-      const req = this.#factory.open(DB_NAME, DB_VERSION);
+      const req = this.#factory.open(this.#name, DB_VERSION);
       req.onupgradeneeded = event => {
         createStores(event.target.result);
       };
@@ -3083,7 +3095,7 @@ class IndexedDBAdapter {
       return Promise.reject(new Error("IndexedDB is not available"));
     }
     return new Promise((resolve, reject) => {
-      const req = this.#factory.deleteDatabase(DB_NAME);
+      const req = this.#factory.deleteDatabase(this.#name);
       req.onblocked = _ => {
         reject(new Error("blocked"));
       };
@@ -6849,6 +6861,8 @@ class Tinode {
   _connection = null;
   _persist = false;
   _db = null;
+  #indexedDB = null;
+  #cacheOwner = null;
   #netInfoUnsubscribe = null;
   #disposed = false;
   _cache = {};
@@ -6905,57 +6919,62 @@ class Tinode {
     if (typeof storage == 'undefined') {
       storage = _indexeddb_adapter_js__WEBPACK_IMPORTED_MODULE_6__["default"].isSupported(DefaultIndexedDB) ? new _indexeddb_adapter_js__WEBPACK_IMPORTED_MODULE_6__["default"](DefaultIndexedDB) : null;
     }
+    if (storage instanceof _indexeddb_adapter_js__WEBPACK_IMPORTED_MODULE_6__["default"]) {
+      this.#indexedDB = storage;
+      storage = null;
+    }
     this._db = new _db_js__WEBPACK_IMPORTED_MODULE_4__["default"](this.logger, this.logger, storage);
+    const ready = storage ? this.#loadCache(this._db) : Promise.resolve();
+    ready.then(() => onComplete?.(), err => {
+      this.logger("Failed to initialize persistent cache:", err);
+      onComplete?.(err);
+    });
+  }
+  async #loadCache(db) {
+    await db.initDatabase();
+    const topics = await db.mapTopics();
+    if (db !== this._db || this.#disposed) {
+      return;
+    }
+    const pending = [];
+    for (const data of topics) {
+      const topic = this.getTopic(data.name);
+      db.deserializeTopic(topic, data);
+      delete topic._new;
+      pending.push(db.maxDelId(topic.name).then(clear => {
+        topic._maxDel = Math.max(topic._maxDel, clear || 0);
+      }));
+      pending.push(topic._loadMessages(db));
+      pending.push(db.mapSubscriptions(topic.name, sub => {
+        if (db === this._db) {
+          topic._processMetaSubs([sub], true);
+        }
+      }));
+    }
+    pending.push(db.mapUsers(data => {
+      if (db === this._db) {
+        this.#cachePut('user', data.uid, (0,_utils_js__WEBPACK_IMPORTED_MODULE_15__.mergeObj)({}, data.public));
+      }
+    }));
+    await Promise.all(pending);
+  }
+  async #selectAccount(uid) {
+    const server = (this._connection.secure ? 'https://' : 'http://') + this._connection.host;
+    if (this.#cacheOwner?.server === server && this.#cacheOwner.uid === uid) {
+      return;
+    }
+    if (this.#cacheOwner) {
+      this._cache = {};
+      this._login = null;
+      this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
+    }
+    this.#cacheOwner = {
+      server,
+      uid
+    };
+    this._db = new _db_js__WEBPACK_IMPORTED_MODULE_4__["default"](this.logger, this.logger, this.#indexedDB.forAccount(server, uid));
     if (this._persist) {
-      const prom = [];
-      this._db.initDatabase().then(_ => {
-        return this._db.mapTopics(data => {
-          let topic = this.#cacheGet('topic', data.name);
-          if (topic) {
-            return;
-          }
-          if (data.name == _config_js__WEBPACK_IMPORTED_MODULE_1__.TOPIC_ME) {
-            topic = new _me_topic_js__WEBPACK_IMPORTED_MODULE_13__["default"]();
-          } else if (data.name == _config_js__WEBPACK_IMPORTED_MODULE_1__.TOPIC_FND) {
-            topic = new _fnd_topic_js__WEBPACK_IMPORTED_MODULE_12__["default"]();
-          } else {
-            topic = new _topic_js__WEBPACK_IMPORTED_MODULE_11__["default"](data.name);
-          }
-          this._db.deserializeTopic(topic, data);
-          this.#attachCacheToTopic(topic);
-          topic._cachePutSelf();
-          this._db.maxDelId(topic.name).then(clear => {
-            topic._maxDel = Math.max(topic._maxDel, clear || 0);
-          });
-          delete topic._new;
-          prom.push(topic._loadMessages(this._db));
-          prom.push(this._db.mapSubscriptions(topic.name, sub => {
-            topic._processMetaSubs([sub], true);
-          }));
-        });
-      }).then(_ => {
-        return this._db.mapUsers(data => {
-          this.#cachePut('user', data.uid, (0,_utils_js__WEBPACK_IMPORTED_MODULE_15__.mergeObj)({}, data.public));
-        });
-      }).then(_ => {
-        return Promise.all(prom);
-      }).then(_ => {
-        if (onComplete) {
-          onComplete();
-        }
-        this.logger("Persistent cache initialized.");
-      }).catch(err => {
-        if (onComplete) {
-          onComplete(err);
-        }
-        this.logger("Failed to initialize persistent cache:", err);
-      });
-    } else {
-      this._db.deleteDatabase().then(_ => {
-        if (onComplete) {
-          onComplete();
-        }
-      });
+      await this.#loadCache(this._db);
     }
   }
   logger(str, ...args) {
@@ -7301,7 +7320,7 @@ class Tinode {
       this.#cacheDel('topic', topic.name);
     };
   }
-  #loginSuccessful(ctrl) {
+  async #loginSuccessful(ctrl) {
     if (!ctrl.params || !ctrl.params.user) {
       return ctrl;
     }
@@ -7314,6 +7333,16 @@ class Tinode {
       };
     } else {
       this._authToken = null;
+    }
+    if (this._authenticated && this.#indexedDB) {
+      try {
+        await this.#selectAccount(this._myUID);
+      } catch (err) {
+        this.logger("Failed to load account cache:", err);
+      }
+      if (this.#disposed || !this._authenticated || this._myUID !== ctrl.params.user) {
+        throw new _comm_error_js__WEBPACK_IMPORTED_MODULE_2__["default"]("Login interrupted", _connection_js__WEBPACK_IMPORTED_MODULE_3__["default"].NETWORK_ERROR);
+      }
     }
     if (this.onLogin) {
       this.onLogin(ctrl.code, ctrl.text);
@@ -7460,6 +7489,9 @@ class Tinode {
       return;
     }
     this.#disposed = true;
+    if (this.#indexedDB) {
+      this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
+    }
     const unsubscribe = this.#netInfoUnsubscribe;
     this.#netInfoUnsubscribe = null;
     try {
@@ -7471,12 +7503,14 @@ class Tinode {
     }
   }
   clearStorage() {
-    if (this._db.isReady()) {
+    this._persist = false;
+    if (this.#cacheOwner || this._db.isReady()) {
       return this._db.deleteDatabase();
     }
     return Promise.resolve();
   }
   initStorage() {
+    this._persist = true;
     if (!this._db.isReady()) {
       return this._db.initDatabase();
     }

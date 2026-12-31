@@ -362,6 +362,8 @@ export class Tinode {
   _persist = false;
   // Local cache over the storage adapter.
   _db = null;
+  #indexedDB = null;
+  #cacheOwner = null;
 
   #netInfoUnsubscribe = null;
   #disposed = false;
@@ -379,7 +381,7 @@ export class Tinode {
    * @param {string} config.transport - See {@link Tinode.Connection#transport}.
    * @param {boolean} config.secure - Use Secure WebSocket if <code>true</code>.
    * @param {string} config.platform - Optional platform identifier, one of <code>"ios"</code>, <code>"web"</code>, <code>"android"</code>.
-   * @param {boolean} config.persist - Keep a local cache of topics, users and messages in <code>storage</code>.
+   * @param {boolean} config.persist - Keep a local cache of topics, users and messages in <code>storage</code>. IndexedDB loads after authentication, before login completes.
    * @param {Tinode.StorageAdapter=} config.storage - Storage adapter for the local cache: {@link Tinode.IndexedDBAdapter} (the default when IndexedDB is available), {@link Tinode.KeyValueAdapter}, {@link Tinode.MemoryAdapter} or your own. Turns <code>persist</code> on; <code>null</code> turns the cache off.
    * @param {Object=} config.network - Network providers: <code>{WebSocket, XMLHttpRequest}</code> constructors. Each missing one defaults to the value set with the deprecated {@link Tinode.setNetworkProviders}, then to the browser global.
    * @param {Object=} config.netInfo - Network status source: an object with addEventListener(listener) that returns an unsubscribe function and calls the listener with {isConnected}. When the network comes back, the client reconnects at once. Call {@link Tinode#dispose} to remove the listener.
@@ -457,66 +459,65 @@ export class Tinode {
     if (typeof storage == 'undefined') {
       storage = IndexedDBAdapter.isSupported(DefaultIndexedDB) ? new IndexedDBAdapter(DefaultIndexedDB) : null;
     }
-    // Initialize object regardless. It simplifies the code.
+    // No browser database is safe to open until the server confirms the account.
+    if (storage instanceof IndexedDBAdapter) {
+      this.#indexedDB = storage;
+      storage = null;
+    }
     this._db = new DBCache(this.logger, this.logger, storage);
+    const ready = storage ? this.#loadCache(this._db) : Promise.resolve();
+    ready.then(() => onComplete?.(), err => {
+      this.logger("Failed to initialize persistent cache:", err);
+      onComplete?.(err);
+    });
+  }
 
+  async #loadCache(db) {
+    await db.initDatabase();
+    const topics = await db.mapTopics();
+    if (db !== this._db || this.#disposed) {
+      return;
+    }
+    const pending = [];
+    for (const data of topics) {
+      const topic = this.getTopic(data.name);
+      db.deserializeTopic(topic, data);
+      delete topic._new;
+      pending.push(db.maxDelId(topic.name).then(clear => {
+        topic._maxDel = Math.max(topic._maxDel, clear || 0);
+      }));
+      pending.push(topic._loadMessages(db));
+      pending.push(db.mapSubscriptions(topic.name, sub => {
+        if (db === this._db) {
+          topic._processMetaSubs([sub], /* skipSubcnt= */ true);
+        }
+      }));
+    }
+    pending.push(db.mapUsers(data => {
+      if (db === this._db) {
+        this.#cachePut('user', data.uid, mergeObj({}, data.public));
+      }
+    }));
+    await Promise.all(pending);
+  }
+
+  async #selectAccount(uid) {
+    const server = (this._connection.secure ? 'https://' : 'http://') + this._connection.host;
+    if (this.#cacheOwner?.server === server && this.#cacheOwner.uid === uid) {
+      return;
+    }
+    if (this.#cacheOwner) {
+      this._cache = {};
+      this._login = null;
+      this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
+    }
+    this.#cacheOwner = {
+      server,
+      uid
+    };
+    this._db = new DBCache(this.logger, this.logger, this.#indexedDB.forAccount(server, uid));
     if (this._persist) {
-      // Create the persistent cache.
-      // Store promises to be resolved when messages load into memory.
-      const prom = [];
-      this._db.initDatabase().then(_ => {
-        // First load topics into memory.
-        return this._db.mapTopics(data => {
-          let topic = this.#cacheGet('topic', data.name);
-          if (topic) {
-            return;
-          }
-          if (data.name == Const.TOPIC_ME) {
-            topic = new TopicMe();
-          } else if (data.name == Const.TOPIC_FND) {
-            topic = new TopicFnd();
-          } else {
-            topic = new Topic(data.name);
-          }
-          this._db.deserializeTopic(topic, data);
-          this.#attachCacheToTopic(topic);
-          topic._cachePutSelf();
-          this._db.maxDelId(topic.name).then(clear => {
-            topic._maxDel = Math.max(topic._maxDel, clear || 0);
-          });
-          // Topic loaded from DB is not new.
-          delete topic._new;
-          // Request to load messages and save the promise.
-          prom.push(topic._loadMessages(this._db));
-          prom.push(this._db.mapSubscriptions(topic.name, sub => {
-            topic._processMetaSubs([sub], /* skipSubcnt= */ true);
-          }));
-        });
-      }).then(_ => {
-        // Then load users.
-        return this._db.mapUsers((data) => {
-          this.#cachePut('user', data.uid, mergeObj({}, data.public));
-        });
-      }).then(_ => {
-        // Now wait for all messages to finish loading.
-        return Promise.all(prom);
-      }).then(_ => {
-        if (onComplete) {
-          onComplete();
-        }
-        this.logger("Persistent cache initialized.");
-      }).catch(err => {
-        if (onComplete) {
-          onComplete(err);
-        }
-        this.logger("Failed to initialize persistent cache:", err);
-      });
-    } else {
-      this._db.deleteDatabase().then(_ => {
-        if (onComplete) {
-          onComplete();
-        }
-      });
+      await this.#loadCache(this._db);
     }
   }
 
@@ -953,7 +954,7 @@ export class Tinode {
   }
 
   // On successful login save server-provided data.
-  #loginSuccessful(ctrl) {
+  async #loginSuccessful(ctrl) {
     if (!ctrl.params || !ctrl.params.user) {
       return ctrl;
     }
@@ -968,6 +969,18 @@ export class Tinode {
       };
     } else {
       this._authToken = null;
+    }
+
+    if (this._authenticated && this.#indexedDB) {
+      try {
+        await this.#selectAccount(this._myUID);
+      } catch (err) {
+        // A storage error must not turn a successful login into an authentication failure.
+        this.logger("Failed to load account cache:", err);
+      }
+      if (this.#disposed || !this._authenticated || this._myUID !== ctrl.params.user) {
+        throw new CommError("Login interrupted", Connection.NETWORK_ERROR);
+      }
     }
 
     if (this.onLogin) {
@@ -1286,6 +1299,9 @@ export class Tinode {
       return;
     }
     this.#disposed = true;
+    if (this.#indexedDB) {
+      this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
+    }
     const unsubscribe = this.#netInfoUnsubscribe;
     this.#netInfoUnsubscribe = null;
     try {
@@ -1303,7 +1319,8 @@ export class Tinode {
    * @return {Promise} Promise resolved/rejected when the operation is completed.
    */
   clearStorage() {
-    if (this._db.isReady()) {
+    this._persist = false;
+    if (this.#cacheOwner || this._db.isReady()) {
       return this._db.deleteDatabase();
     }
     return Promise.resolve();
@@ -1315,6 +1332,7 @@ export class Tinode {
    * @return {Promise} Promise resolved/rejected when the operation is completed.
    */
   initStorage() {
+    this._persist = true;
     if (!this._db.isReady()) {
       return this._db.initDatabase();
     }

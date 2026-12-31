@@ -86,8 +86,8 @@ function createStores(db) {
 }
 
 /**
- * Storage adapter which keeps the local cache in the browser's IndexedDB. Uses the same database name and schema as
- * earlier SDK versions, so existing caches stay valid.
+ * IndexedDB storage. Tinode opens an account-specific handle after login.
+ * Standalone use retains the original database name for compatibility.
  *
  * @class IndexedDBAdapter
  * @memberof Tinode
@@ -98,6 +98,7 @@ function createStores(db) {
  *    or <code>{factory, keyRange}</code>. Uses the global <code>indexedDB</code> and <code>IDBKeyRange</code> if missing.
  */
 export default class IndexedDBAdapter {
+  #name = DB_NAME;
   #factory = null;
   #keyRange = null;
   #db = null;
@@ -109,6 +110,16 @@ export default class IndexedDBAdapter {
     } = resolveProvider(provider);
     this.#factory = factory || null;
     this.#keyRange = keyRange || null;
+  }
+
+  // Create an independent handle. Never rename an open adapter or reuse the unowned legacy cache.
+  forAccount(server, uid) {
+    const adapter = new IndexedDBAdapter({
+      factory: this.#factory,
+      keyRange: this.#keyRange
+    });
+    adapter.#name = DB_NAME + ':' + JSON.stringify([server, uid]);
+    return adapter;
   }
 
   /**
@@ -134,7 +145,7 @@ export default class IndexedDBAdapter {
       return Promise.reject(new Error("IndexedDB is not available"));
     }
     return new Promise((resolve, reject) => {
-      const req = this.#factory.open(DB_NAME, DB_VERSION);
+      const req = this.#factory.open(this.#name, DB_VERSION);
       req.onupgradeneeded = event => {
         createStores(event.target.result);
       };
@@ -169,7 +180,7 @@ export default class IndexedDBAdapter {
       return Promise.reject(new Error("IndexedDB is not available"));
     }
     return new Promise((resolve, reject) => {
-      const req = this.#factory.deleteDatabase(DB_NAME);
+      const req = this.#factory.deleteDatabase(this.#name);
       req.onblocked = _ => {
         reject(new Error("blocked"));
       };

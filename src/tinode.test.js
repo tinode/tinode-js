@@ -595,6 +595,19 @@ describe('Tinode storage and network options', () => {
     const tinode = await createTinode({
       persist: true
     });
+    expect(tinode._db.isReady()).toBe(false);
+    tinode._connection.sendText = raw => {
+      tinode._connection.onMessage(JSON.stringify({
+        ctrl: {
+          id: JSON.parse(raw).login.id,
+          code: 200,
+          params: {
+            user: 'usr1'
+          }
+        }
+      }));
+    };
+    await tinode.loginToken('token');
     expect(tinode._db.isReady()).toBe(true);
     await tinode.clearStorage();
     expect(tinode._db.isReady()).toBe(false);

@@ -81,7 +81,7 @@ With MMKV: `storage: new KeyValueAdapter(fromMMKV(new MMKV()))`.
 
 | Option | Description |
 | --- | --- |
-| `persist` | Keep topics, users and messages in a local cache. Without `storage` the cache uses `IndexedDBAdapter`. When off, a stale IndexedDB cache is deleted. |
+| `persist` | Keep topics, users and messages in a local cache. Without `storage` the cache uses `IndexedDBAdapter`. When off, the SDK leaves saved accounts untouched. |
 | `storage` | Storage adapter for the cache: `IndexedDBAdapter`, `KeyValueAdapter`, `MemoryAdapter` or your own `Tinode.StorageAdapter`. Turns `persist` on. `null` turns the cache off. |
 | `network` | `{ WebSocket, XMLHttpRequest }` constructors. Default: the browser globals. |
 | `netInfo` | Network status source: anything with `addEventListener(listener)` that returns an unsubscribe function and calls the listener with `{ isConnected }`, such as `NetInfo` from `@react-native-community/netinfo`. |
@@ -107,3 +107,11 @@ In a browser the `online` and `offline` events do the same job as `NetInfo`:
     }
   };
 ```
+
+### Using multiple accounts in a browser
+
+Each tab can use its own `Tinode` client. With `persist: true`, the SDK selects an IndexedDB database using the server address, secure transport flag and user ID confirmed by the server. Tabs signed into the same account share its cache. A successful login or account registration with login restores the cache before `onLogin` and the login promise complete. The constructor callback no longer signals that IndexedDB data is available.
+
+Use `clearStorage()` to erase the current account's cache on logout, then `dispose()` to release the client. Before authentication, `initStorage()` and `clearStorage()` only choose whether to enable persistence. The SDK never imports or deletes the old shared `tinode-web` database automatically because its owner cannot be verified.
+
+Applications manage saved tokens separately. Keep the active account selection in tab-local storage and key any saved credentials by server and account. When supplying a custom storage adapter, use a separate store or prefix for each account.
