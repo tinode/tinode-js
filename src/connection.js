@@ -214,10 +214,6 @@ export default class Connection {
     const timeout = BACKOFF_BASE * (Math.pow(2, this.#boffIteration) * (1.0 + BACKOFF_JITTER * Math.random()));
     // Update iteration counter for future use
     this.#boffIteration = (this.#boffIteration >= BACKOFF_MAX_ITER ? this.#boffIteration : this.#boffIteration + 1);
-    if (this.onAutoreconnectIteration) {
-      this.onAutoreconnectIteration(timeout);
-    }
-
     this.#boffTimer = setTimeout(_ => {
       this.#boffTimer = null;
       Connection.#log(`Reconnecting, iter=${this.#boffIteration}, timeout=${timeout}`);
@@ -228,6 +224,11 @@ export default class Connection {
         this.onAutoreconnectIteration(-1);
       }
     }, timeout);
+
+    // A listener may disconnect synchronously and must be able to cancel the timer.
+    if (this.onAutoreconnectIteration) {
+      this.onAutoreconnectIteration(timeout);
+    }
   }
 
   #boffAttempt() {

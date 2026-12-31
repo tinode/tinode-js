@@ -734,6 +734,9 @@ export class Tinode {
 
   // Connection open, ready to start sending.
   #connectionOpen() {
+    if (this.#disposed) {
+      return;
+    }
     if (!this._expirePromises) {
       // Reject promises which have not been resolved for too long.
       this._expirePromises = setInterval(_ => {
@@ -1564,6 +1567,9 @@ export class Tinode {
 
     return this.#send(pkt, pkt.hi.id)
       .then(ctrl => {
+        if (this.#disposed) {
+          return ctrl;
+        }
         // Reset backoff counter on successful connection.
         this._connection.backoffReset();
 

@@ -704,6 +704,34 @@ describe('Tinode storage and network options', () => {
     expect(retryNow).not.toHaveBeenCalled();
   });
 
+  test('a late transport open cannot start a handshake after disposal', () => {
+    const tinode = new Tinode(config);
+    const hello = jest.spyOn(tinode, 'hello').mockResolvedValue({});
+    tinode.dispose();
+    tinode._connection.onOpen();
+    expect(hello).not.toHaveBeenCalled();
+    expect(tinode._expirePromises).toBeFalsy();
+  });
+
+  test('disposal prevents a queued successful handshake from reporting a connection', async () => {
+    const tinode = new Tinode(config);
+    tinode.onConnect = jest.fn();
+    tinode._connection.sendText = raw => tinode._connection.onMessage(JSON.stringify({
+      ctrl: {
+        id: JSON.parse(raw).hi.id,
+        code: 201,
+        params: {
+          ver: '1'
+        }
+      }
+    }));
+    const handshake = tinode.hello();
+    tinode.dispose();
+    await handshake;
+    expect(tinode.onConnect).not.toHaveBeenCalled();
+    expect(tinode._serverInfo).toBeFalsy();
+  });
+
   test('dispose disconnects without a network status provider', () => {
     const tinode = new Tinode(config);
     const disconnect = jest.spyOn(tinode._connection, 'disconnect');

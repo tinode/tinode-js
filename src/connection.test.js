@@ -67,6 +67,14 @@ describe('Connection.retryNow', () => {
     jest.restoreAllMocks();
   });
 
+  test('disconnecting in the retry notification cancels the timer', () => {
+    conn.onAutoreconnectIteration = jest.fn(() => conn.disconnect());
+    FakeWebSocket.latest().drop();
+    jest.runOnlyPendingTimers();
+    expect(conn.onAutoreconnectIteration).toHaveBeenCalledTimes(1);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
   test('skips the backoff wait and restarts the delay sequence', () => {
     FakeWebSocket.latest().drop();
     conn.retryNow();

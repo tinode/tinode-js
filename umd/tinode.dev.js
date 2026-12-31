@@ -623,9 +623,6 @@ class Connection {
     clearTimeout(this.#boffTimer);
     const timeout = _config_js__WEBPACK_IMPORTED_MODULE_1__.BACKOFF_BASE * (Math.pow(2, this.#boffIteration) * (1.0 + _config_js__WEBPACK_IMPORTED_MODULE_1__.BACKOFF_JITTER * Math.random()));
     this.#boffIteration = this.#boffIteration >= _config_js__WEBPACK_IMPORTED_MODULE_1__.BACKOFF_MAX_ITER ? this.#boffIteration : this.#boffIteration + 1;
-    if (this.onAutoreconnectIteration) {
-      this.onAutoreconnectIteration(timeout);
-    }
     this.#boffTimer = setTimeout(_ => {
       this.#boffTimer = null;
       Connection.#log(`Reconnecting, iter=${this.#boffIteration}, timeout=${timeout}`);
@@ -635,6 +632,9 @@ class Connection {
         this.onAutoreconnectIteration(-1);
       }
     }, timeout);
+    if (this.onAutoreconnectIteration) {
+      this.onAutoreconnectIteration(timeout);
+    }
   }
   #boffAttempt() {
     const prom = this.connect();
@@ -7248,6 +7248,9 @@ class Tinode {
     }
   }
   #connectionOpen() {
+    if (this.#disposed) {
+      return;
+    }
     if (!this._expirePromises) {
       this._expirePromises = setInterval(_ => {
         const err = new _comm_error_js__WEBPACK_IMPORTED_MODULE_3__["default"]("timeout", 504);
@@ -7745,6 +7748,9 @@ class Tinode {
   hello() {
     const pkt = this.#initPacket('hi');
     return this.#send(pkt, pkt.hi.id).then(ctrl => {
+      if (this.#disposed) {
+        return ctrl;
+      }
       this._connection.backoffReset();
       if (ctrl.params) {
         this._serverInfo = ctrl.params;
