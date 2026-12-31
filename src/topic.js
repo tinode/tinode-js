@@ -810,7 +810,7 @@ export default class Topic {
       return Promise.reject(new Error("Cannot delete messages in inactive topic"));
     }
 
-    const tosend = normalizeRanges(ranges, this._maxSeq)
+    const tosend = normalizeRanges(ranges, this._maxSeq);
 
     // Send {del} message, return promise
     let result;
@@ -836,16 +836,20 @@ export default class Topic {
         } else {
           this.flushMessage(rec.low);
         }
+      });
+
+      // Draft IDs are reused after reload. Only server deletions leave markers.
+      tosend.forEach(rec => {
         this._messages.put({
           seq: rec.low,
           low: rec.low,
-          hi: rec.hi,
+          hi: rec.hi || rec.low + 1,
           _deleted: true
         });
       });
-
-      // Make a record.
-      this._tinode._db.addDelLog(this.name, ctrl.params.del, ranges);
+      if (tosend.length) {
+        this._tinode._db.addDelLog(this.name, ctrl.params.del, tosend);
+      }
 
       if (this.onData) {
         // Calling with no parameters to indicate the messages were deleted.
@@ -2164,6 +2168,10 @@ export default class Topic {
       .then(_ => db.readDelLog(this.name, query))
       .then(dellog => {
         return dellog.forEach(rec => {
+          // Ignore draft deletion markers saved by earlier SDKs.
+          if (rec.low >= Const.LOCAL_SEQID) {
+            return;
+          }
           this._messages.put({
             seq: rec.low,
             low: rec.low,

@@ -127,6 +127,70 @@ describe('IndexedDB account isolation', () => {
     client.dispose();
   });
 
+  test.each([false, true])('a reused draft ID survives reload (legacy deletion log: %s)', async legacy => {
+    const name = 'grpTest';
+    const pending = new Promise(() => {});
+    const first = tab();
+    await login(first, 'usrA');
+    const topic = first.getTopic(name);
+    topic._attached = true;
+    const old = topic.createMessage('discarded');
+    topic.publishDraft(old, pending);
+    await topic.delMessagesList([old.seq], true);
+    expect(await first._db.readMessages(name)).toEqual([]);
+    if (legacy) {
+      // Older SDKs persisted a deletion marker even for a purely local draft.
+      await first._db.addDelLog(name, 0, [{
+        low: old.seq
+      }]);
+    }
+    first.dispose();
+
+    const second = tab();
+    await login(second, 'usrA');
+    const replacement = second.getTopic(name).createMessage('replacement');
+    second.getTopic(name).publishDraft(replacement, pending);
+    expect(replacement.seq).toBe(old.seq);
+    await second._db.readMessages(name);
+    second.dispose();
+
+    const third = tab();
+    await login(third, 'usrA');
+    const queued = [];
+    third.getTopic(name).queuedMessages(msg => queued.push(msg.content));
+    expect(queued).toEqual(['replacement']);
+    if (!legacy) {
+      expect(await third._db.readDelLog(name)).toEqual([]);
+    }
+    third.dispose();
+  });
+
+  test('mixed deletion records only server messages and removes drafts locally', async () => {
+    const client = tab();
+    await login(client, 'usrA');
+    const topic = client.getTopic('grpTest');
+    topic._attached = true;
+    const draft = topic.createMessage('local');
+    topic.publishDraft(draft, new Promise(() => {}));
+    client.delMessages = jest.fn().mockResolvedValue({
+      params: {
+        del: 7
+      }
+    });
+    await topic.delMessagesList([42, draft.seq], true);
+    expect(client.delMessages).toHaveBeenCalledWith(topic.name, [{
+      low: 42
+    }], true);
+    expect(topic.findMessage(draft.seq)).toBeUndefined();
+    expect(topic.findMessage(42)._deleted).toBe(true);
+    expect(await client._db.readDelLog(topic.name)).toEqual([{
+      low: 42,
+      hi: 43
+    }]);
+    expect(await client._db.maxDelId(topic.name)).toBe(7);
+    client.dispose();
+  });
+
   test('restoring pending drafts advances the next local ID without overwriting them', async () => {
     const name = 'grpTest';
     const pending = new Promise(() => {});
