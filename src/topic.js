@@ -2123,6 +2123,10 @@ export default class Topic {
     return db.readMessages(this.name, query)
       .then(msgs => {
         msgs.forEach(data => {
+          // Reserve restored draft IDs without moving the counter back on older pages.
+          if (data.seq >= this._queuedSeqId) {
+            this._queuedSeqId = data.seq + 1;
+          }
           if (data.seq > this._maxSeq) {
             this._maxSeq = data.seq;
           }

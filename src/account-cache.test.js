@@ -45,6 +45,32 @@ describe('IndexedDB account isolation', () => {
     return register ? client.createAccountBasic('new', 'password') : client.loginToken('token');
   }
 
+  test('restoring pending drafts advances the next local ID without overwriting them', async () => {
+    const name = 'grpTest';
+    const pending = new Promise(() => {});
+    const first = tab();
+    await login(first, 'usrA');
+    const original = first.getTopic(name);
+    await first._db.updTopic(original);
+    const drafts = ['one', 'two'].map(text => original.createMessage(text));
+    drafts.forEach(draft => original.publishDraft(draft, pending));
+    // Wait for the queued writes before reopening the same account.
+    await first._db.readMessages(name);
+    first.dispose();
+
+    const next = tab();
+    await login(next, 'usrA');
+    const restored = next.getTopic(name);
+    expect(restored.findMessage(drafts[0].seq).content).toBe('one');
+    const newest = restored.createMessage('three');
+    restored.publishDraft(newest, pending);
+    expect(newest.seq).toBe(drafts[1].seq + 1);
+    expect((await next._db.readMessages(name)).map(msg => msg.content)).toEqual(['three', 'two', 'one']);
+    restored.swapMessageId(newest, 42);
+    expect((await next._db.readMessages(name)).map(msg => msg.content)).toEqual(['two', 'one', 'three']);
+    next.dispose();
+  });
+
   async function seed(client, label) {
     await client._db.updTopic({
       name: 'grpTest',

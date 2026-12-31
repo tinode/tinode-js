@@ -110,7 +110,11 @@ In a browser the `online` and `offline` events do the same job as `NetInfo`:
 
 ### Using multiple accounts in a browser
 
-Each tab can use its own `Tinode` client. With `persist: true`, the SDK selects an IndexedDB database using the server address, secure transport flag and user ID confirmed by the server. Tabs signed into the same account share its cache. A successful login or account registration with login restores the cache before `onLogin` and the login promise complete. The constructor callback no longer signals that IndexedDB data is available.
+Different accounts can stay active in separate tabs. When another tab successfully signs in to the same account on the same server, the previous client disconnects, disposes itself and calls `onSessionReplaced`. Handle this callback by hiding private content and clearing the tab's selection. Leave the saved credentials and database available to the new tab. Automatic reconnection does not reclaim a displaced session.
+
+This rule applies within a shared browser storage partition. The SDK stores a session marker keyed by server and user ID in local storage, even if message persistence is disabled. The marker contains no credentials. It falls back to BroadcastChannel when local storage is unavailable. Separate browser profiles and devices are independent.
+
+With `persist: true`, the SDK selects an IndexedDB database using the server address, secure transport flag and user ID confirmed by the server. A successful login or account registration with login restores the cache before `onLogin` and the login promise complete. The constructor callback no longer signals that IndexedDB data is available.
 
 Use `clearStorage()` to erase the current account's cache on logout, then `dispose()` to release the client. Before authentication, `initStorage()` and `clearStorage()` only choose whether to enable persistence. The SDK never imports or deletes the old shared `tinode-web` database automatically because its owner cannot be verified.
 

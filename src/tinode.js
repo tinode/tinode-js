@@ -49,6 +49,9 @@
 // non-localizable strings should be single quoted 'non-localized'.
 
 import AccessMode from './access-mode.js';
+import {
+  claimSession
+} from './browser-session.js';
 import * as Const from './config.js';
 import CommError from './comm-error.js';
 import Connection from './connection.js';
@@ -365,6 +368,7 @@ export class Tinode {
   #indexedDB = null;
   #cacheOwner = null;
 
+  #session = null;
   #netInfoUnsubscribe = null;
   #disposed = false;
 
@@ -501,8 +505,7 @@ export class Tinode {
     await Promise.all(pending);
   }
 
-  async #selectAccount(uid) {
-    const server = (this._connection.secure ? 'https://' : 'http://') + this._connection.host;
+  async #selectAccount(server, uid) {
     if (this.#cacheOwner?.server === server && this.#cacheOwner.uid === uid) {
       return;
     }
@@ -635,6 +638,9 @@ export class Tinode {
           this.#execPromise(pkt.ctrl.id, pkt.ctrl.code, pkt.ctrl, pkt.ctrl.text);
         }
         setTimeout(_ => {
+          if (this.#disposed) {
+            return;
+          }
           if (pkt.ctrl.code == 205 && pkt.ctrl.text == 'evicted') {
             // User evicted from topic.
             const topic = this.#cacheGet('topic', pkt.ctrl.topic);
@@ -663,6 +669,9 @@ export class Tinode {
         }, 0);
       } else {
         setTimeout(_ => {
+          if (this.#disposed) {
+            return;
+          }
           if (pkt.meta) {
             // Handling a {meta} message.
             // Preferred API: Route meta to topic, if one is registered
@@ -953,8 +962,30 @@ export class Tinode {
     };
   }
 
+  // Retire this client without deleting the new tab's credentials or persistent cache.
+  #sessionReplaced() {
+    if (this.#disposed) {
+      return;
+    }
+    this._connection.onDisconnect = undefined;
+    this._connection.onOpen = undefined;
+    this._connection.onMessage = undefined;
+    this.dispose();
+    this._myUID = this._login = this._authToken = this._deviceToken = null;
+    this._db = new DBCache(this.logger, this.logger, null);
+    this._cache = {};
+    try {
+      this.#disconnected(new CommError("Account active in another tab", 409));
+    } finally {
+      this.onSessionReplaced?.();
+    }
+  }
+
   // On successful login save server-provided data.
   async #loginSuccessful(ctrl) {
+    if (this.#disposed) {
+      throw new CommError("Client disposed", 409);
+    }
     if (!ctrl.params || !ctrl.params.user) {
       return ctrl;
     }
@@ -971,13 +1002,22 @@ export class Tinode {
       this._authToken = null;
     }
 
-    if (this._authenticated && this.#indexedDB) {
-      try {
-        await this.#selectAccount(this._myUID);
-      } catch (err) {
-        // A storage error must not turn a successful login into an authentication failure.
-        this.logger("Failed to load account cache:", err);
+    if (this._authenticated) {
+      const server = (this._connection.secure ? 'https://' : 'http://') + this._connection.host;
+      const account = JSON.stringify([server, this._myUID]);
+      if (this.#session?.account !== account) {
+        this.#session?.close();
+        this.#session = claimSession(account, () => this.#sessionReplaced());
       }
+      if (this.#indexedDB) {
+        try {
+          await this.#selectAccount(server, this._myUID);
+        } catch (err) {
+          // A storage error must not turn a successful login into an authentication failure.
+          this.logger("Failed to load account cache:", err);
+        }
+      }
+      this.#session?.check?.();
       if (this.#disposed || !this._authenticated || this._myUID !== ctrl.params.user) {
         throw new CommError("Login interrupted", Connection.NETWORK_ERROR);
       }
@@ -1271,6 +1311,9 @@ export class Tinode {
    *    <code>Error</code> as a single parameter.
    */
   connect(host_) {
+    if (this.#disposed) {
+      return Promise.reject(new CommError("Client disposed", 409));
+    }
     return this._connection.connect(host_);
   }
 
@@ -1280,7 +1323,9 @@ export class Tinode {
    * @param {string} force - if <code>true</code>, reconnect even if there is a connection already.
    */
   reconnect(force) {
-    this._connection.reconnect(force);
+    if (!this.#disposed) {
+      this._connection.reconnect(force);
+    }
   }
 
   /**
@@ -1299,6 +1344,8 @@ export class Tinode {
       return;
     }
     this.#disposed = true;
+    this.#session?.close();
+    this.#session = null;
     if (this.#indexedDB) {
       this._db.closeDatabase().catch(err => this.logger("Failed to close account cache:", err));
     }
@@ -1532,6 +1579,9 @@ export class Tinode {
 
         return ctrl;
       }).catch(err => {
+        if (this.#disposed) {
+          return;
+        }
         this._connection.reconnect(true);
 
         if (this.onDisconnect) {
@@ -2083,6 +2133,8 @@ export class Tinode {
 
     return this.#send(pkt, pkt.del.id).then(_ => {
       this._myUID = null;
+      this.#session?.close();
+      this.#session = null;
     });
   }
 
@@ -2413,6 +2465,13 @@ export class Tinode {
    * @type {onLogin}
    */
   onLogin = undefined;
+
+  /**
+   * Another tab authenticated the same account. This client is disposed.
+   * Hide the old session without clearing shared credentials or storage.
+   * @type {function}
+   */
+  onSessionReplaced = undefined;
 
   /**
    * Callback to receive <code>{ctrl}</code> (control) messages.
