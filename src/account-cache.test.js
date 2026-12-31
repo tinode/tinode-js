@@ -87,6 +87,10 @@ describe('IndexedDB account isolation', () => {
     await login(next, 'usrA');
     const restored = next.getTopic(name);
     expect(restored.findMessage(drafts[0].seq).content).toBe('one');
+    expect(restored.maxMsgSeq()).toBe(0);
+    expect(restored.minMsgSeq()).toBe(0);
+    expect(restored.startMetaQuery().withLaterData().build().data?.since).toBeUndefined();
+    expect(restored.startMetaQuery().withEarlierData().build().data?.before).toBeUndefined();
     const newest = restored.createMessage('three');
     restored.publishDraft(newest, pending);
     expect(newest.seq).toBe(drafts[1].seq + 1);
@@ -103,6 +107,11 @@ describe('IndexedDB account isolation', () => {
     await login(saved, 'usrA');
     const original = saved.getTopic(name);
     await saved._db.updTopic(original);
+    await saved._db.addMessage({
+      topic: name,
+      seq: 42,
+      content: 'server'
+    });
     const first = original.createMessage('saved');
     original.publishDraft(first, pending);
     await saved._db.readMessages(name);
@@ -114,13 +123,15 @@ describe('IndexedDB account isolation', () => {
     await login(client, 'usrA');
     const topic = client.getTopic(name);
     await Promise.all([client.initStorage(), client.initStorage()]);
+    expect(topic.startMetaQuery().withLaterData(24).build().data.since).toBe(43);
+    expect(topic.startMetaQuery().withEarlierData(24).build().data.before).toBe(42);
     expect(topic.findMessage(first.seq)).toMatchObject({
       content: 'saved'
     });
     const next = topic.createMessage('new');
     topic.publishDraft(next, pending);
     expect(next.seq).toBe(first.seq + 1);
-    expect((await client._db.readMessages(name)).map(msg => msg.content)).toEqual(['new', 'saved']);
+    expect((await client._db.readMessages(name)).map(msg => msg.content)).toEqual(['new', 'saved', 'server']);
     client.dispose();
   });
 

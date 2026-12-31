@@ -1296,7 +1296,7 @@ export default class Topic {
    * Get the maximum cached seq ID.
    * @memberof Tinode.Topic#
    *
-   * @returns {number} the greatest seq ID in cache.
+   * @returns {number} the greatest cached server seq ID or 0.
    */
   maxMsgSeq() {
     return this._maxSeq;
@@ -1305,7 +1305,7 @@ export default class Topic {
    * Get the minimum cached seq ID.
    * @memberof Tinode.Topic#
    *
-   * @returns {number} the smallest seq ID in cache or 0.
+   * @returns {number} the smallest cached server seq ID or 0.
    */
   minMsgSeq() {
     return this._minSeq;
@@ -2146,20 +2146,19 @@ export default class Topic {
           if (preserveLive && this.findMessage(data.seq)) {
             return;
           }
-          // Reserve restored draft IDs without moving the counter back on older pages.
-          if (data.seq >= this._queuedSeqId) {
-            this._queuedSeqId = data.seq + 1;
-          }
-          if (data.seq > this._maxSeq) {
-            this._maxSeq = data.seq;
-          }
-          if (data.seq < this._minSeq || this._minSeq == 0) {
-            this._minSeq = data.seq;
+          // Local IDs reserve draft slots but never affect server pagination.
+          if (data.seq >= Const.LOCAL_SEQID) {
+            this._queuedSeqId = Math.max(this._queuedSeqId, data.seq + 1);
+          } else {
+            count++;
+            this._maxSeq = Math.max(this._maxSeq, data.seq);
+            if (!this._minSeq || data.seq < this._minSeq) {
+              this._minSeq = data.seq;
+            }
           }
           this._messages.put(data);
           this._maybeUpdateMessageVersionsCache(data);
         });
-        count = msgs.length;
         return Promise.all(writes);
       })
       .then(_ => db.readDelLog(this.name, query))
