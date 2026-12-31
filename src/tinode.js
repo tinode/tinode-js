@@ -1364,13 +1364,14 @@ export class Tinode {
   }
 
   /**
-   * Clear the local cache: delete everything from storage.
+   * Disable persistence and delete the cache used by this session.
    *
    * @return {Promise} Promise resolved/rejected when the operation is completed.
    */
   clearStorage() {
+    const persistent = this._persist;
     this._persist = false;
-    if (this.#cacheOwner || this._db.isReady()) {
+    if (persistent && !this.#disposed && (this.#cacheOwner || this._db.isReady())) {
       return this._db.deleteDatabase();
     }
     return Promise.resolve();

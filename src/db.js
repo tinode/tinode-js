@@ -100,12 +100,19 @@ export default class DB {
    * Save to cache or update topic in persistent cache.
    * @memberOf DB
    * @param {Topic} topic - topic to be added or updated.
+   * @param {boolean=} active - the server confirmed an active subscription.
    * @returns {Promise} promise resolved/rejected on operation completion.
    */
-  updTopic(topic) {
+  updTopic(topic, active = false) {
     return this.#run('updTopic', undefined, adapter => {
       if (adapter.mergeTopic) {
-        return adapter.mergeTopic(DB.#serializeTopic(null, topic));
+        const patch = DB.#serializeTopic(null, topic);
+        // A snapshot from another tab may predate a deletion or resubscription.
+        // Only explicit server events can change the stored deletion marker.
+        if (!active) {
+          delete patch._deleted;
+        }
+        return adapter.mergeTopic(patch);
       }
       return adapter.getTopic(topic.name).then(src => adapter.putTopic(DB.#serializeTopic(src, topic)));
     });

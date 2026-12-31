@@ -116,6 +116,64 @@ describe('IndexedDB account isolation', () => {
     expect(await b._db.mapTopics()).toHaveLength(1);
   });
 
+  test('a stale topic snapshot cannot undo deletion but resubscribing can', async () => {
+    const a = tab();
+    const b = tab();
+    const name = 'grpTest';
+    await login(a, 'usrA');
+    await a._db.updTopic(a.getTopic(name));
+    await login(b, 'usrA');
+    const stale = b.getTopic(name);
+    await a._db.markTopicAsDeleted(name, true);
+    stale.read = 7;
+    await b._db.updTopic(stale);
+    expect(await a._db.mapTopics()).toMatchObject([{
+      _deleted: true,
+      read: 7
+    }]);
+    b.subscribe = jest.fn().mockResolvedValue({
+      code: 200,
+      topic: name
+    });
+    await stale.subscribe();
+    expect(await b._db.mapTopics()).toMatchObject([{
+      _deleted: false
+    }]);
+    a.dispose();
+    b.dispose();
+  });
+
+  test('a server subscription update restores a deleted contact across reloads', async () => {
+    const client = tab();
+    const name = 'grpTest';
+    await login(client, 'usrA');
+    await client._db.updTopic(client.getTopic(name));
+    const me = client.getMeTopic();
+    me._routePres({
+      what: 'gone',
+      src: name
+    });
+    expect(await client._db.mapTopics()).toMatchObject([{
+      _deleted: true
+    }]);
+    me._processMetaSubs([{
+      topic: name,
+      seq: 5
+    }]);
+    expect(await client._db.mapTopics()).toMatchObject([{
+      _deleted: false,
+      seq: 5
+    }]);
+    client.dispose();
+    const restored = tab();
+    await login(restored, 'usrA');
+    expect(restored.getTopic(name)).toMatchObject({
+      _deleted: false,
+      seq: 5
+    });
+    restored.dispose();
+  });
+
   test('same-account tabs merge independent topic and subscription changes', async () => {
     const a = tab();
     const b = tab();
@@ -253,6 +311,26 @@ describe('IndexedDB account isolation', () => {
     await login(client, 'usrA');
     expect(client.isTopicCached('grpPrivate')).toBe(false);
     expect(client._db.isReady()).toBe(true);
+  });
+
+  test('logging out of a temporary session leaves the saved account intact', async () => {
+    const saved = tab();
+    await login(saved, 'usrA');
+    await seed(saved, 'A');
+    saved.dispose();
+    const temporary = tab({
+      persist: false
+    });
+    await login(temporary, 'usrA');
+    expect(temporary.isTopicCached('grpTest')).toBe(false);
+    await temporary.clearStorage();
+    temporary.dispose();
+    const restored = tab();
+    await login(restored, 'usrA');
+    expect(restored.getTopic('grpTest').private).toEqual({
+      label: 'A'
+    });
+    restored.dispose();
   });
 
   test('server, persistence and account changes do not reuse another cache', async () => {

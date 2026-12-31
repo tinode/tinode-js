@@ -306,6 +306,7 @@ export default class Topic {
           this._processMetaDesc(setParams.desc);
         }
       }
+      this._tinode._db.markTopicAsDeleted(this.name, false);
       return ctrl;
     });
   }

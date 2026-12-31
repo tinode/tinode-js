@@ -93,7 +93,8 @@ export default class TopicMe extends Topic {
         }
 
         cont = mergeObj(topic, sub);
-        this._tinode._db.updTopic(cont);
+        cont._deleted = false;
+        this._tinode._db.updTopic(cont, /* active= */ true);
 
         if (Topic.isP2PTopicName(topicName)) {
           this._cachePutUser(topicName, cont);
@@ -276,7 +277,7 @@ export default class TopicMe extends Topic {
           dummy.topic = pres.src;
           dummy.online = false;
           dummy.acs = acs;
-          this._tinode._db.updTopic(dummy);
+          this._tinode._db.updTopic(dummy, /* active= */ true);
         }
       } else if (pres.what == 'tags') {
         this.getMeta(this.startMetaQuery().withTags().build());
@@ -286,7 +287,7 @@ export default class TopicMe extends Topic {
         // Create an entry to catch updates and messages.
         const dummy = this._tinode.getTopic(pres.src);
         dummy._deleted = false;
-        this._tinode._db.updTopic(dummy);
+        this._tinode._db.updTopic(dummy, /* active= */ true);
       }
 
       this._refreshContact(pres.what, cont);

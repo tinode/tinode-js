@@ -304,6 +304,22 @@ describe.each([
   ['sync store', _ => new SyncStore()],
   ['async store', _ => new AsyncStore()]
 ])('KeyValueAdapter write order over a %s', (_, createStore) => {
+  test('reopening the same adapter drops records removed while closed', async () => {
+    const store = createStore();
+    const adapter = await openOn(store);
+    await seed(adapter);
+    await adapter.close();
+    const other = await openOn(store);
+    await other.removeTopic('grpA');
+    await other.close();
+    await adapter.open();
+    expect(await adapter.getTopics()).toEqual([]);
+    expect(await adapter.getSubscriptions('grpA')).toEqual([]);
+    expect(await adapter.readMessages('grpA', everything)).toEqual([]);
+    expect(await adapter.maxDelId('grpA')).toBe(0);
+    expect(await adapter.getUser('usr1')).toBeDefined();
+  });
+
   test('keeps a message saved right after removing the same seq', async () => {
     const store = createStore();
     const adapter = new KeyValueAdapter(store);

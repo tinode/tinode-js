@@ -941,10 +941,14 @@ class DB {
   isReady() {
     return !!this.#adapter && this.#adapter.isOpen();
   }
-  updTopic(topic) {
+  updTopic(topic, active = false) {
     return this.#run('updTopic', undefined, adapter => {
       if (adapter.mergeTopic) {
-        return adapter.mergeTopic(DB.#serializeTopic(null, topic));
+        const patch = DB.#serializeTopic(null, topic);
+        if (!active) {
+          delete patch._deleted;
+        }
+        return adapter.mergeTopic(patch);
       }
       return adapter.getTopic(topic.name).then(src => adapter.putTopic(DB.#serializeTopic(src, topic)));
     });
@@ -3499,7 +3503,9 @@ class KeyValueAdapter extends _memory_adapter_js__WEBPACK_IMPORTED_MODULE_0__["d
   open() {
     return this.#enqueue(async _ => {
       const keys = (await this.#store.getAllKeys()).filter(key => key.startsWith(this.#prefix));
-      for (const [key, raw] of await this.#readAll(keys)) {
+      const entries = await this.#readAll(keys);
+      await super.destroy();
+      for (const [key, raw] of entries) {
         await this.#restore(key.slice(this.#prefix.length), parse(raw));
       }
       await super.open();
@@ -3938,7 +3944,8 @@ class TopicMe extends _topic_js__WEBPACK_IMPORTED_MODULE_2__["default"] {
           delete topic._new;
         }
         cont = (0,_utils_js__WEBPACK_IMPORTED_MODULE_3__.mergeObj)(topic, sub);
-        this._tinode._db.updTopic(cont);
+        cont._deleted = false;
+        this._tinode._db.updTopic(cont, true);
         if (_topic_js__WEBPACK_IMPORTED_MODULE_2__["default"].isP2PTopicName(topicName)) {
           this._cachePutUser(topicName, cont);
           this._tinode._db.updUser(topicName, cont.public);
@@ -4086,7 +4093,7 @@ class TopicMe extends _topic_js__WEBPACK_IMPORTED_MODULE_2__["default"] {
           dummy.topic = pres.src;
           dummy.online = false;
           dummy.acs = acs;
-          this._tinode._db.updTopic(dummy);
+          this._tinode._db.updTopic(dummy, true);
         }
       } else if (pres.what == 'tags') {
         this.getMeta(this.startMetaQuery().withTags().build());
@@ -4094,7 +4101,7 @@ class TopicMe extends _topic_js__WEBPACK_IMPORTED_MODULE_2__["default"] {
         this.getMeta(this.startMetaQuery().withOneSub(undefined, pres.src).build());
         const dummy = this._tinode.getTopic(pres.src);
         dummy._deleted = false;
-        this._tinode._db.updTopic(dummy);
+        this._tinode._db.updTopic(dummy, true);
       }
       this._refreshContact(pres.what, cont);
     }
@@ -5239,6 +5246,7 @@ class Topic {
           this._processMetaDesc(setParams.desc);
         }
       }
+      this._tinode._db.markTopicAsDeleted(this.name, false);
       return ctrl;
     });
   }
@@ -7665,8 +7673,9 @@ class Tinode {
     }
   }
   clearStorage() {
+    const persistent = this._persist;
     this._persist = false;
-    if (this.#cacheOwner || this._db.isReady()) {
+    if (persistent && !this.#disposed && (this.#cacheOwner || this._db.isReady())) {
       return this._db.deleteDatabase();
     }
     return Promise.resolve();

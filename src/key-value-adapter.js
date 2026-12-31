@@ -103,7 +103,10 @@ export default class KeyValueAdapter extends MemoryAdapter {
   open() {
     return this.#enqueue(async _ => {
       const keys = (await this.#store.getAllKeys()).filter(key => key.startsWith(this.#prefix));
-      for (const [key, raw] of await this.#readAll(keys)) {
+      const entries = await this.#readAll(keys);
+      // Discard the in-memory snapshot, including records removed while closed.
+      await super.destroy();
+      for (const [key, raw] of entries) {
         await this.#restore(key.slice(this.#prefix.length), parse(raw));
       }
       await super.open();
