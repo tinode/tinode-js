@@ -1,7 +1,7 @@
 {
   "name": "tinode-sdk",
   "description": "Tinode SDK",
-  "version": "0.25.5",
+  "version": "0.25.6",
   "scripts": {
     "format": "js-beautify -r src/*.js",
     "build": "npm run format && npm run vers && npm run build:prod && npm run build:dev",
@@ -13,7 +13,11 @@
     "test": "jest"
   },
   "overrides": {
-    "@babel/core": "^8.0.1"
+    "@babel/core": "$@babel/core",
+    "glob": "^15.0.20",
+    "test-exclude": {
+      "minimatch": "^11.0.31"
+    }
   },
   "browserslist": [
     "defaults"
@@ -43,22 +47,21 @@
   "homepage": "https://github.com/tinode/chat",
   "main": "./umd/tinode.prod.js",
   "devDependencies": {
-    "@babel/core": "^8.0.1",
-    "@babel/preset-env": "^8.0.1",
-    "babel-loader": "^10.0.0",
-    "browserslist": "^4.21.9",
+    "@babel/core": "^8.1.9",
+    "@babel/preset-env": "^8.1.5",
+    "babel-loader": "^10.1.1",
+    "browserslist": "^4.30.0",
     "copy-webpack-plugin": "^14.0.0",
-    "fake-indexeddb": "^6.2.5",
-    "jest": "^30.0.0",
-    "js-beautify": "^2.0.0",
-    "jsdoc": "^4.0.2",
+    "fake-indexeddb": "^6.2.9",
+    "jest": "^30.5.2",
+    "js-beautify": "^2.1.0",
+    "jsdoc": "^4.0.5",
     "minami": "^1.2.3",
     "terser-webpack-plugin": "^5.6.1",
-    "webpack": "^5.88.1",
-    "webpack-cli": "^7.0.2"
+    "webpack": "^5.114.5",
+    "webpack-cli": "^8.0.0"
   },
   "allowScripts": {
-    "fsevents@2.3.3": true,
-    "unrs-resolver@1.12.2": true
+    "@parcel/watcher@2.6.0": false
   }
 }
