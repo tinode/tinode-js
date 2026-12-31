@@ -89,6 +89,8 @@ With MMKV: `storage: new KeyValueAdapter(fromMMKV(new MMKV()))`.
 
 Every provider follows the same rule: the constructor option first, then the default set with the deprecated static setter, then the browser global. The providers are picked in the constructor, so an instance keeps the providers it was created with.
 
+Call `tinode.dispose()` before discarding a client to disconnect and remove its `netInfo` listener. If you plan to reconnect the same client, use `tinode.disconnect()` to keep the listener registered.
+
 In a browser the `online` and `offline` events do the same job as `NetInfo`:
 
 ```js

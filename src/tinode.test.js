@@ -661,7 +661,40 @@ describe('Tinode storage and network options', () => {
     });
     expect(retryNow).toHaveBeenCalledTimes(1);
 
-    tinode._netInfoUnsubscribe();
+    tinode.dispose();
     expect(netInfo.listener).toBeNull();
+  });
+
+  test('disconnect keeps network monitoring until disposal', () => {
+    const netInfo = new FakeNetInfo();
+    const tinode = new Tinode({
+      ...config,
+      netInfo
+    });
+    const listener = netInfo.listener;
+    tinode.disconnect();
+    expect(netInfo.listener).toBe(listener);
+
+    const disconnect = jest.spyOn(tinode._connection, 'disconnect');
+    const retryNow = jest.spyOn(tinode._connection, 'retryNow');
+    listener({
+      isConnected: false
+    });
+    tinode.dispose();
+    tinode.dispose();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(netInfo.listener).toBeNull();
+    // A provider may have queued the event before unsubscription.
+    listener({
+      isConnected: true
+    });
+    expect(retryNow).not.toHaveBeenCalled();
+  });
+
+  test('dispose disconnects without a network status provider', () => {
+    const tinode = new Tinode(config);
+    const disconnect = jest.spyOn(tinode._connection, 'disconnect');
+    tinode.dispose();
+    expect(disconnect).toHaveBeenCalledTimes(1);
   });
 });

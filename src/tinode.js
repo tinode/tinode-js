@@ -363,7 +363,8 @@ export class Tinode {
   // Local cache over the storage adapter.
   _db = null;
 
-  _netInfoUnsubscribe = null;
+  #netInfoUnsubscribe = null;
+  #disposed = false;
 
   // Tinode's cache of objects
   _cache = {};
@@ -381,7 +382,7 @@ export class Tinode {
    * @param {boolean} config.persist - Keep a local cache of topics, users and messages in <code>storage</code>.
    * @param {Tinode.StorageAdapter=} config.storage - Storage adapter for the local cache: {@link Tinode.IndexedDBAdapter} (the default when IndexedDB is available), {@link Tinode.KeyValueAdapter}, {@link Tinode.MemoryAdapter} or your own. Turns <code>persist</code> on; <code>null</code> turns the cache off.
    * @param {Object=} config.network - Network providers: <code>{WebSocket, XMLHttpRequest}</code> constructors. Each missing one defaults to the value set with the deprecated {@link Tinode.setNetworkProviders}, then to the browser global.
-   * @param {Object=} config.netInfo - Network status source: an object with addEventListener(listener) that returns an unsubscribe function and calls the listener with {isConnected}. When the network comes back, the client reconnects at once. The listener stays for the lifetime of the Tinode object.
+   * @param {Object=} config.netInfo - Network status source: an object with addEventListener(listener) that returns an unsubscribe function and calls the listener with {isConnected}. When the network comes back, the client reconnects at once. Call {@link Tinode#dispose} to remove the listener.
    * @param {function} onComplete - callback to call when initialization is completed.
    */
   constructor(config, onComplete) {
@@ -443,8 +444,8 @@ export class Tinode {
 
     if (config.netInfo && typeof config.netInfo.addEventListener == 'function') {
       let wasConnected = null;
-      this._netInfoUnsubscribe = config.netInfo.addEventListener(state => {
-        if (state.isConnected && wasConnected === false) {
+      this.#netInfoUnsubscribe = config.netInfo.addEventListener(state => {
+        if (!this.#disposed && state.isConnected && wasConnected === false) {
           this._connection.retryNow();
         }
         wasConnected = state.isConnected;
@@ -1274,6 +1275,26 @@ export class Tinode {
    */
   disconnect() {
     this._connection.disconnect();
+  }
+
+  /**
+   * Disconnect and remove the network status listener before discarding this instance.
+   * Safe to call more than once. Use {@link Tinode#disconnect} for a temporary disconnect.
+   */
+  dispose() {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+    const unsubscribe = this.#netInfoUnsubscribe;
+    this.#netInfoUnsubscribe = null;
+    try {
+      if (typeof unsubscribe == 'function') {
+        unsubscribe();
+      }
+    } finally {
+      this.disconnect();
+    }
   }
 
   /**

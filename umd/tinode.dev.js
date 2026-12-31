@@ -6849,7 +6849,8 @@ class Tinode {
   _connection = null;
   _persist = false;
   _db = null;
-  _netInfoUnsubscribe = null;
+  #netInfoUnsubscribe = null;
+  #disposed = false;
   _cache = {};
   constructor(config, onComplete) {
     this._host = config.host;
@@ -6892,8 +6893,8 @@ class Tinode {
     };
     if (config.netInfo && typeof config.netInfo.addEventListener == 'function') {
       let wasConnected = null;
-      this._netInfoUnsubscribe = config.netInfo.addEventListener(state => {
-        if (state.isConnected && wasConnected === false) {
+      this.#netInfoUnsubscribe = config.netInfo.addEventListener(state => {
+        if (!this.#disposed && state.isConnected && wasConnected === false) {
           this._connection.retryNow();
         }
         wasConnected = state.isConnected;
@@ -7453,6 +7454,21 @@ class Tinode {
   }
   disconnect() {
     this._connection.disconnect();
+  }
+  dispose() {
+    if (this.#disposed) {
+      return;
+    }
+    this.#disposed = true;
+    const unsubscribe = this.#netInfoUnsubscribe;
+    this.#netInfoUnsubscribe = null;
+    try {
+      if (typeof unsubscribe == 'function') {
+        unsubscribe();
+      }
+    } finally {
+      this.disconnect();
+    }
   }
   clearStorage() {
     if (this._db.isReady()) {
