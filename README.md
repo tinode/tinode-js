@@ -116,10 +116,10 @@ This rule applies within a shared browser storage partition. The SDK stores a se
 
 With `persist: true`, the SDK selects an IndexedDB database using the server address, secure transport flag and user ID confirmed by the server. A successful login or account registration with login restores the cache before `onLogin` and the login promise complete. The constructor callback no longer signals that IndexedDB data is available.
 
-When switching IndexedDB accounts or servers on the same client, obtain fresh topic references with `getTopic()` after login. Operations that access the client through a previous account’s topic throw a `CommError` with code 409. Reconnecting to the same account preserves topic references.
+Switching accounts or servers on the same client clears in-memory topics and users, even when storage is disabled. Obtain fresh topic references with `getTopic()` after login. Operations that access the client through a previous account’s topic throw a `CommError` with code 409. Reconnecting to the same account preserves topic references.
 
 To enable persistence after login, call `await tinode.initStorage()` before publishing more drafts. This restores saved topics and reserves their pending message IDs. Unsent drafts already in memory are preserved and may receive new local IDs.
 
 Use `clearStorage()` to erase the current session's persistent cache on logout, then `dispose()` to release the client. If persistence is off, logging out leaves any previously saved IndexedDB cache for that account intact. Before authentication, `initStorage()` and `clearStorage()` only choose whether to enable persistence. The SDK never imports or deletes the old shared `tinode-web` database automatically because its owner cannot be verified.
 
-Applications manage saved tokens separately. Keep the active account selection in tab-local storage and key any saved credentials by server and account. When supplying a custom storage adapter, use a separate store or prefix for each account.
+Applications manage saved tokens separately. Keep the active account selection in tab-local storage and key any saved credentials by server and account. A custom storage adapter belongs to the first account. Switching accounts closes and detaches it without deleting its data. To persist another account, create a new client with its own store or prefix.

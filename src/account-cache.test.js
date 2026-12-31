@@ -4,6 +4,7 @@ import {
 } from 'fake-indexeddb';
 import {
   Tinode,
+  MemoryAdapter,
   IndexedDBAdapter
 } from './tinode.js';
 
@@ -44,6 +45,62 @@ describe('IndexedDB account isolation', () => {
     };
     return register ? client.createAccountBasic('new', 'password') : client.loginToken('token');
   }
+
+  test.each(['disabled', 'unavailable', 'custom'])('isolates accounts with %s storage', async mode => {
+    Tinode.setDatabaseProvider(null);
+    const storage = mode === 'custom' ? new MemoryAdapter() : mode === 'disabled' ? null : undefined;
+    const client = tab({
+      storage,
+      persist: false
+    });
+    const name = 'grpPrivate';
+    const topic = client.getTopic(name);
+    await login(client, 'usrA');
+    topic._cachePutUser('usrFriend', {
+      public: {
+        fn: 'Private'
+      }
+    });
+    topic.publishDraft(topic.createMessage('private A'), new Promise(() => {}));
+    if (storage) {
+      expect(await client._db.readMessages(name)).toHaveLength(1);
+    }
+    client._connection.onDisconnect(new Error('offline'));
+    await login(client, 'usrA');
+    expect(client.getTopic(name)).toBe(topic);
+    client._connection.onDisconnect(new Error('offline'));
+    await login(client, 'usrB');
+    expect(client.isTopicCached(name)).toBe(false);
+    const fresh = client.getTopic(name);
+    expect(fresh.messageCount()).toBe(0);
+    expect(fresh._cacheGetUser('usrFriend')).toBeUndefined();
+    expect(() => topic.getMeta({})).toThrow(/account changed/i);
+    await client.initStorage();
+    expect(await client._db.readMessages(name)).toEqual([]);
+    await client.clearStorage();
+    if (storage) {
+      await storage.open();
+      expect(await storage.readMessages(name, {
+        since: 0,
+        before: Number.MAX_SAFE_INTEGER
+      })).toHaveLength(1);
+    }
+    client.dispose();
+  });
+
+  test('the same user ID on a different server gets a fresh in-memory cache', async () => {
+    const client = tab({
+      storage: null
+    });
+    await login(client, 'usrA');
+    const topic = client.getTopic('grpPrivate');
+    client._connection.onDisconnect(new Error('offline'));
+    client._connection.host = 'other.example';
+    await login(client, 'usrA');
+    expect(client.isTopicCached(topic.name)).toBe(false);
+    expect(() => topic.getMeta({})).toThrow(/account changed/i);
+    client.dispose();
+  });
 
   test('a topic retained across account changes cannot access the new account', async () => {
     const client = tab();
