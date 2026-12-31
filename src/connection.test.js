@@ -80,6 +80,17 @@ describe('Connection.retryNow', () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
+  test('handles a failed retry when the iteration callback ignores the promise', async () => {
+    conn.onAutoreconnectIteration = timeout => iterations.push(timeout);
+    FakeWebSocket.latest().drop();
+    conn.retryNow();
+    FakeWebSocket.latest().onerror(new Error('retry failed'));
+    FakeWebSocket.latest().drop();
+    // Let Node report any unhandled rejection before the test ends.
+    await new Promise(jest.requireActual('timers').setImmediate);
+    expect(iterations).toEqual([BACKOFF_BASE, 0, BACKOFF_BASE]);
+  });
+
   test('does nothing while connected, connecting or disconnected by the user', () => {
     conn.retryNow();
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -113,7 +124,14 @@ class FakeXHR {
 
   send(_) {}
 
-  abort() {}
+  abort = jest.fn();
+
+  finish(status, responseText = '') {
+    this.readyState = 4;
+    this.status = status;
+    this.responseText = responseText;
+    this.onreadystatechange();
+  }
 }
 
 describe('Connection network providers', () => {
@@ -150,6 +168,37 @@ describe('Connection network providers', () => {
     }, '0', true);
     conn.connect().catch(_ => {});
     expect(FakeWebSocket.latest()).not.toBeInstanceOf(OtherWebSocket);
+  });
+
+  test.each([false, true])('long polling retries after failure (established: %s)', async established => {
+    const conn = new Connection({
+      host: 'localhost:6060',
+      apiKey: 'key',
+      transport: 'lp',
+      network: {
+        XMLHttpRequest: FakeXHR
+      }
+    }, '0', true);
+    try {
+      const initial = conn.connect();
+      if (established) {
+        FakeXHR.instances[0].finish(201, '{"ctrl":{"params":{"sid":"first"}}}');
+        FakeXHR.instances[1].finish(200);
+      }
+      const count = FakeXHR.instances.length;
+      FakeXHR.instances[count - 1].finish(0);
+      await initial;
+      expect(conn.isConnected()).toBe(false);
+      conn.retryNow();
+      expect(FakeXHR.instances).toHaveLength(count + 1);
+      expect(FakeXHR.instances[count].opened[1]).not.toContain('sid=');
+      FakeXHR.instances[count].finish(201, '{"ctrl":{"params":{"sid":"second"}}}');
+      expect(conn.isConnected()).toBe(true);
+      conn.disconnect();
+      expect(FakeXHR.instances[count + 1].abort).toHaveBeenCalled();
+    } finally {
+      conn.disconnect();
+    }
   });
 
   test('long polling creates XMLHttpRequest from config.network', () => {

@@ -574,10 +574,9 @@ class Connection {
   }
   #boffAttempt() {
     const prom = this.connect();
+    prom.catch(_ => {});
     if (this.onAutoreconnectIteration) {
       this.onAutoreconnectIteration(0, prom);
-    } else {
-      prom.catch(_ => {});
     }
   }
   retryNow() {
@@ -623,20 +622,18 @@ class Connection {
     };
     let lp_poller = (url_, resolve, reject) => {
       const XHR = this.#xhr();
-      let poller = new XHR();
-      let promiseCompleted = false;
+      const poller = new XHR();
       poller.onreadystatechange = evt => {
-        if (poller.readyState == XDR_DONE) {
+        if (poller === _poller && poller.readyState == XDR_DONE) {
           if (poller.status == 201) {
             let pkt = JSON.parse(poller.responseText, _utils_js__WEBPACK_IMPORTED_MODULE_2__.jsonParseHelper);
             _lpURL = url_ + '&sid=' + pkt.ctrl.params.sid;
-            poller = lp_poller(_lpURL);
-            poller.send(null);
+            _poller = lp_poller(_lpURL);
+            _poller.send(null);
             if (this.onOpen) {
               this.onOpen();
             }
             if (resolve) {
-              promiseCompleted = true;
               resolve();
             }
             if (this.autoreconnect) {
@@ -646,11 +643,14 @@ class Connection {
             if (this.onMessage) {
               this.onMessage(poller.responseText);
             }
-            poller = lp_poller(_lpURL);
-            poller.send(null);
+            if (_poller === poller) {
+              _poller = lp_poller(_lpURL);
+              _poller.send(null);
+            }
           } else {
-            if (reject && !promiseCompleted) {
-              promiseCompleted = true;
+            _poller = null;
+            _lpURL = null;
+            if (reject) {
               reject(poller.responseText);
             }
             if (this.onMessage && poller.responseText) {
@@ -661,8 +661,7 @@ class Connection {
               const text = poller.responseText || (this.#boffClosed ? NETWORK_USER_TEXT : NETWORK_ERROR_TEXT);
               this.onDisconnect(new _comm_error_js__WEBPACK_IMPORTED_MODULE_0__["default"](text, code), code);
             }
-            poller = null;
-            if (!this.#boffClosed && this.autoreconnect) {
+            if (!_poller && !this.#boffClosed && this.autoreconnect) {
               this.#boffReconnect();
             }
           }
@@ -724,7 +723,7 @@ class Connection {
       }
     };
     this.isConnected = _ => {
-      return _poller && true;
+      return !!_poller;
     };
   }
   #init_ws() {
@@ -6683,7 +6682,7 @@ let DefaultIndexedDB;
 if (typeof indexedDB != 'undefined') {
   DefaultIndexedDB = indexedDB;
 }
-;
+
 initForNonBrowserApp();
 function initForNonBrowserApp() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
